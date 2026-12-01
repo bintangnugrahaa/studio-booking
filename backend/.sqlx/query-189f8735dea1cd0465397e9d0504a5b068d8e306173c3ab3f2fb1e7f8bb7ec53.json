@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO blocked_slots (start_at, end_at, reason)\n            VALUES ($1, $2, 'Maintenance')\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "189f8735dea1cd0465397e9d0504a5b068d8e306173c3ab3f2fb1e7f8bb7ec53"
+}

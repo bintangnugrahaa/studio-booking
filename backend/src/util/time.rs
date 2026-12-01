@@ -1,0 +1,184 @@
+use anyhow::Context;
+use chrono::{DateTime, FixedOffset, NaiveDate, SecondsFormat, TimeZone, Utc};
+use chrono_tz::{Asia, Tz};
+
+/// Canonical timezone name for studio scheduling and API responses.
+pub const STUDIO_TIMEZONE: &str = "Asia/Jakarta";
+
+/// Convert a UTC timestamp to the studio's local timezone (Asia/Jakarta, WIB).
+pub fn to_wib(utc: DateTime<Utc>) -> DateTime<Tz> {
+    utc.with_timezone(&Asia::Jakarta)
+}
+
+/// Convert a UTC timestamp to a fixed `+07:00` offset timestamp.
+pub fn to_wib_fixed(utc: DateTime<Utc>) -> DateTime<FixedOffset> {
+    to_wib(utc).fixed_offset()
+}
+
+/// Convert an Asia/Jakarta timestamp back to UTC.
+#[allow(dead_code)] // Provided as symmetric WIB -> UTC helper for upcoming booking parsing.
+pub fn wib_to_utc(wib: DateTime<Tz>) -> DateTime<Utc> {
+    wib.with_timezone(&Utc)
+}
+
+/// Format a UTC timestamp as ISO 8601 in WIB (`YYYY-MM-DDTHH:MM:SS+07:00`).
+pub fn format_wib_iso8601(utc: DateTime<Utc>) -> String {
+    to_wib_fixed(utc).to_rfc3339_opts(SecondsFormat::Secs, false)
+}
+
+/// Serde serializer for formatting `DateTime<Utc>` fields in WIB ISO 8601 (`+07:00`).
+pub mod wib_iso8601 {
+    use chrono::{DateTime, Utc};
+    use serde::Serializer;
+
+    use super::format_wib_iso8601;
+
+    /// Serialize a UTC timestamp as an ISO 8601 string with `+07:00` offset.
+    pub fn serialize<S>(dt: &DateTime<Utc>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(&format_wib_iso8601(*dt))
+    }
+}
+
+/// Return the current calendar date in WIB for a given UTC instant.
+pub fn today_wib(now_utc: DateTime<Utc>) -> NaiveDate {
+    to_wib(now_utc).date_naive()
+}
+
+/// Parse a strict `YYYY-MM-DD` date string (WIB calendar date).
+pub fn parse_wib_date(raw: &str) -> Result<NaiveDate, &'static str> {
+    let bytes = raw.as_bytes();
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !bytes[..4].iter().all(u8::is_ascii_digit)
+        || !bytes[5..7].iter().all(u8::is_ascii_digit)
+        || !bytes[8..10].iter().all(u8::is_ascii_digit)
+    {
+        return Err("Format tanggal harus YYYY-MM-DD.");
+    }
+
+    NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|_| "Tanggal tidak valid.")
+}
+
+/// Convert a WIB calendar date and hour (`0..=24`, where `24` is midnight next day) to UTC.
+pub fn wib_date_hour_to_utc(date: NaiveDate, hour: u32) -> anyhow::Result<DateTime<Utc>> {
+    let (target_date, target_hour) = if hour == 24 {
+        let next_date = date
+            .succ_opt()
+            .context("Date overflow while resolving hour 24 in WIB")?;
+        (next_date, 0)
+    } else if hour < 24 {
+        (date, hour)
+    } else {
+        anyhow::bail!("Invalid WIB hour {hour}: expected 0..=24");
+    };
+
+    let naive_dt = target_date
+        .and_hms_opt(target_hour, 0, 0)
+        .with_context(|| format!("Invalid time {target_date} {target_hour:02}:00:00"))?;
+
+    let local_dt = Asia::Jakarta
+        .from_local_datetime(&naive_dt)
+        .single()
+        .with_context(|| format!("Unable to resolve Asia/Jakarta time {naive_dt}"))?;
+
+    Ok(wib_to_utc(local_dt))
+}
+
+/// Return the half-open UTC bounds `[start_utc, end_utc)` covering a full WIB calendar day.
+pub fn wib_day_bounds_utc(date: NaiveDate) -> anyhow::Result<(DateTime<Utc>, DateTime<Utc>)> {
+    let start = wib_date_hour_to_utc(date, 0)?;
+    let end = wib_date_hour_to_utc(date, 24)?;
+    Ok((start, end))
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Timelike;
+
+    use super::*;
+
+    #[test]
+    fn converts_between_utc_and_wib_and_formats_iso8601() {
+        let utc = Utc
+            .with_ymd_and_hms(2026, 12, 10, 2, 0, 0)
+            .single()
+            .expect("valid utc");
+
+        let wib = to_wib(utc);
+        assert_eq!(wib.hour(), 9);
+        assert_eq!(wib_to_utc(wib), utc);
+        assert_eq!(format_wib_iso8601(utc), "2026-12-10T09:00:00+07:00");
+
+        let utc_with_nanos = utc.with_nanosecond(456_789_000).expect("valid nanos");
+        assert_eq!(
+            format_wib_iso8601(utc_with_nanos),
+            "2026-12-10T09:00:00+07:00"
+        );
+    }
+
+    #[test]
+    fn today_wib_handles_utc_midnight_boundary() {
+        let before_wib_midnight = Utc
+            .with_ymd_and_hms(2026, 12, 9, 16, 59, 59)
+            .single()
+            .expect("valid utc");
+        let at_wib_midnight = Utc
+            .with_ymd_and_hms(2026, 12, 9, 17, 0, 0)
+            .single()
+            .expect("valid utc");
+
+        assert_eq!(
+            today_wib(before_wib_midnight),
+            NaiveDate::from_ymd_opt(2026, 12, 9).expect("valid date")
+        );
+        assert_eq!(
+            today_wib(at_wib_midnight),
+            NaiveDate::from_ymd_opt(2026, 12, 10).expect("valid date")
+        );
+    }
+
+    #[test]
+    fn wib_date_hour_to_utc_supports_hour_24_and_rejects_25() {
+        let date = NaiveDate::from_ymd_opt(2026, 12, 10).expect("valid date");
+        let open_utc = wib_date_hour_to_utc(date, 9).expect("hour 9 valid");
+        let close_24_utc = wib_date_hour_to_utc(date, 24).expect("hour 24 valid");
+
+        assert_eq!(format_wib_iso8601(open_utc), "2026-12-10T09:00:00+07:00");
+        assert_eq!(
+            format_wib_iso8601(close_24_utc),
+            "2026-12-11T00:00:00+07:00"
+        );
+        assert!(wib_date_hour_to_utc(date, 25).is_err());
+
+        let (day_start, day_end) = wib_day_bounds_utc(date).expect("day bounds valid");
+        assert_eq!(format_wib_iso8601(day_start), "2026-12-10T00:00:00+07:00");
+        assert_eq!(format_wib_iso8601(day_end), "2026-12-11T00:00:00+07:00");
+    }
+
+    #[test]
+    fn parse_wib_date_enforces_strict_yyyy_mm_dd() {
+        assert_eq!(
+            parse_wib_date("2026-12-10"),
+            Ok(NaiveDate::from_ymd_opt(2026, 12, 10).expect("valid date"))
+        );
+        for invalid in [
+            "",
+            "2026-12-1",
+            "2026-2-10",
+            "2026/12/10",
+            "2026-02-30",
+            "2026-13-01",
+            " 2026-12-10",
+            "not-a-date",
+        ] {
+            assert!(
+                parse_wib_date(invalid).is_err(),
+                "expected err for {invalid}"
+            );
+        }
+    }
+}

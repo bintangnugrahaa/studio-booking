@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            name,\n            open_hour,\n            close_hour,\n            price_per_hour,\n            max_hours_per_booking,\n            max_days_ahead,\n            min_lead_minutes,\n            payment_expiry_minutes\n        FROM studio_settings\n        WHERE id = 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "open_hour",
+        "type_info": "Int2"
+      },
+      {
+        "ordinal": 2,
+        "name": "close_hour",
+        "type_info": "Int2"
+      },
+      {
+        "ordinal": 3,
+        "name": "price_per_hour",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 4,
+        "name": "max_hours_per_booking",
+        "type_info": "Int2"
+      },
+      {
+        "ordinal": 5,
+        "name": "max_days_ahead",
+        "type_info": "Int2"
+      },
+      {
+        "ordinal": 6,
+        "name": "min_lead_minutes",
+        "type_info": "Int2"
+      },
+      {
+        "ordinal": 7,
+        "name": "payment_expiry_minutes",
+        "type_info": "Int2"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "756465bb7cfa9f89aae46ab16e654f7e7bda74585d7d12f37ad34f6cbf9d3c70"
+}

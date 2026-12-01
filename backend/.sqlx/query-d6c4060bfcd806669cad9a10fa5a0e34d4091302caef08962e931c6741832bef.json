@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT start_at, end_at\n        FROM bookings\n        WHERE status IN ('pending_payment', 'confirmed')\n          AND tstzrange(start_at, end_at, '[)') && tstzrange($1, $2, '[)')\n        ORDER BY start_at\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "start_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 1,
+        "name": "end_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "d6c4060bfcd806669cad9a10fa5a0e34d4091302caef08962e931c6741832bef"
+}

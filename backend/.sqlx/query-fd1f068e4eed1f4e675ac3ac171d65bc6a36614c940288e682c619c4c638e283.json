@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO bookings (\n                code,\n                customer_name,\n                customer_phone,\n                customer_email,\n                start_at,\n                end_at,\n                duration_hours,\n                total_amount,\n                status,\n                expires_at\n            )\n            VALUES (\n                $1,\n                'Budi Santoso',\n                '6281234567890',\n                'budi@example.com',\n                $2,\n                $3,\n                $4,\n                $5,\n                $6::text::booking_status,\n                $7\n            )\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Timestamptz",
+        "Int2",
+        "Int4",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fd1f068e4eed1f4e675ac3ac171d65bc6a36614c940288e682c619c4c638e283"
+}

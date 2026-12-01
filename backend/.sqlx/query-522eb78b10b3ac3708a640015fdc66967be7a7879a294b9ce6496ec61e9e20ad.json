@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT start_at, end_at\n        FROM blocked_slots\n        WHERE tstzrange(start_at, end_at, '[)') && tstzrange($1, $2, '[)')\n        ORDER BY start_at\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "start_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 1,
+        "name": "end_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "522eb78b10b3ac3708a640015fdc66967be7a7879a294b9ce6496ec61e9e20ad"
+}

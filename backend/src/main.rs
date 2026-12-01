@@ -1,7 +1,11 @@
 mod config;
+mod db;
 mod error;
+mod models;
 mod routes;
+mod services;
 mod state;
+mod util;
 
 use anyhow::Context;
 use sqlx::postgres::PgPoolOptions;
