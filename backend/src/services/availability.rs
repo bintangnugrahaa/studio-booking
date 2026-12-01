@@ -25,11 +25,12 @@ pub async fn get_availability(
     calculate_availability(date, now_utc, &settings, &booked_ranges, &blocked_ranges)
 }
 
-/// Ensure the requested WIB date is within `[today_wib, today_wib + max_days_ahead]`.
-pub fn validate_availability_date(
+/// Ensure a WIB calendar date is within `[today_wib, today_wib + max_days_ahead]`, tagging errors with `field`.
+pub fn validate_booking_date_for_field(
     date: NaiveDate,
     now_utc: DateTime<Utc>,
     max_days_ahead: i16,
+    field: &'static str,
 ) -> Result<(), AppError> {
     if max_days_ahead < 0 {
         return Err(AppError::Internal(anyhow::anyhow!(
@@ -41,7 +42,7 @@ pub fn validate_availability_date(
     if date < today {
         return Err(AppError::OutsideRules {
             message: "Tanggal sudah lewat dan tidak dapat dipilih.".to_string(),
-            details: Some(json!({ "field": "date" })),
+            details: Some(json!({ "field": field })),
         });
     }
 
@@ -51,11 +52,20 @@ pub fn validate_availability_date(
             message: format!(
                 "Tanggal melebihi batas maksimal pemesanan {max_days_ahead} hari ke depan."
             ),
-            details: Some(json!({ "field": "date" })),
+            details: Some(json!({ "field": field })),
         });
     }
 
     Ok(())
+}
+
+/// Ensure the requested WIB date is within `[today_wib, today_wib + max_days_ahead]`.
+pub fn validate_availability_date(
+    date: NaiveDate,
+    now_utc: DateTime<Utc>,
+    max_days_ahead: i16,
+) -> Result<(), AppError> {
+    validate_booking_date_for_field(date, now_utc, max_days_ahead, "date")
 }
 
 /// Pure slot availability calculation for a given WIB date without any database side effects.

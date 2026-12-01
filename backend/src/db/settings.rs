@@ -1,9 +1,11 @@
-use sqlx::PgPool;
+use sqlx::PgExecutor;
 
 use crate::models::StudioSettings;
 
 /// Fetch the singleton studio configuration row (`id = 1`).
-pub async fn get_studio_settings(pool: &PgPool) -> Result<StudioSettings, sqlx::Error> {
+pub async fn get_studio_settings<'e, E: PgExecutor<'e>>(
+    executor: E,
+) -> Result<StudioSettings, sqlx::Error> {
     sqlx::query_as!(
         StudioSettings,
         r#"
@@ -20,6 +22,6 @@ pub async fn get_studio_settings(pool: &PgPool) -> Result<StudioSettings, sqlx::
         WHERE id = 1
         "#
     )
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await
 }

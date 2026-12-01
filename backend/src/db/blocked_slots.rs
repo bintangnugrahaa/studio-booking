@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use sqlx::{PgExecutor, PgPool};
 
 use crate::models::TimeRange;
 
@@ -21,5 +21,26 @@ pub async fn list_ranges(
         range_end,
     )
     .fetch_all(pool)
+    .await
+}
+
+/// Check whether any admin-blocked interval overlaps `[start_at, end_at)`.
+pub async fn has_overlap<'e, E: PgExecutor<'e>>(
+    executor: E,
+    start_at: DateTime<Utc>,
+    end_at: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        SELECT EXISTS (
+            SELECT 1
+            FROM blocked_slots
+            WHERE tstzrange(start_at, end_at, '[)') && tstzrange($1, $2, '[)')
+        ) AS "blocked!"
+        "#,
+        start_at,
+        end_at,
+    )
+    .fetch_one(executor)
     .await
 }

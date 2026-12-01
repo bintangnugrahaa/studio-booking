@@ -9,17 +9,11 @@ Terakhir diperbarui: 2026-12-02
 
 ## 🔄 Doing
 
-_(kosong — lanjut ke T2-04)_
+_(kosong — lanjut ke T3-01)_
 
 ---
 
 ## 📋 To Do
-
-### Fase 2 — Jadwal & Booking (backend)
-- [ ] **T2-04** Validasi input booking + normalisasi nomor WA + generator kode booking
-- [ ] **T2-05** `POST /api/bookings` (tanpa pembayaran dulu): transaksi, advisory lock, tangani `SLOT_TAKEN`
-- [ ] **T2-06** `GET /api/bookings/{code}`
-- [ ] **T2-07** Test: kondisi balapan (dua request bersamaan, satu menang)
 
 ### Fase 3 — Pembayaran QRIS
 - [ ] **T3-01** Klien Midtrans (`integrations/midtrans.rs`): charge QRIS + `custom_expiry` 15 menit
@@ -77,6 +71,10 @@ _(kosong — lanjut ke T2-04)_
 - [x] **T2-01** `GET /api/studio`
 - [x] **T2-02** Service ketersediaan: hitung slot per tanggal (jam operasional, booking aktif, blokir, lewat waktu, lead time)
 - [x] **T2-03** `GET /api/availability?date=`
+- [x] **T2-04** Validasi input booking + normalisasi nomor WA + generator kode booking
+- [x] **T2-05** `POST /api/bookings` (tanpa pembayaran dulu): transaksi, advisory lock, tangani `SLOT_TAKEN` *(sementara mengembalikan `payment: null` sebelum `T3-02`)*
+- [x] **T2-06** `GET /api/bookings/{code}`
+- [x] **T2-07** Test: kondisi balapan (dua request bersamaan, satu menang)
 
 ---
 
@@ -102,3 +100,4 @@ _Tulis keputusan penting, blocker, atau hal yang perlu diingat sesi berikutnya. 
 - `2026-12-02` — `T0-05` dan `T0-06` selesai. Catatan: tetap mengunci `vite` `7.3.8`, `@vitejs/plugin-react` `5.2.0`, dan `typescript` `5.9.3` (sesuai major di `TECH_STACK.md`); `shadcn@4.23.1` (`radix-nova`) memakai `sonner` dengan tema fixed `"light"` tanpa `next-themes`, font Inter dari Google Fonts (tanpa `@fontsource-variable/geist`), serta `react-refresh/only-export-components` dimatikan khusus untuk `src/components/ui/**`. Verifikasi render UI di Chrome belum sempat dijalankan lewat tool browser karena Chrome remote debugging belum aktif (`DevToolsActivePort` tidak ditemukan).
 - `2026-12-02` — `T1-01` s.d. `T1-04` selesai. `sqlx-cli` `0.8.6` terpasang, migrasi `0001`–`0003` dijalankan ke DB lokal, `.sqlx/` disiapkan dengan `cargo sqlx prepare -- --all-targets` agar makro `sqlx::query!` di integration test `backend/tests/db_constraints.rs` juga ikut ter-cache untuk `SQLX_OFFLINE=true`, dan 5 integration test konstrain lulus via `#[sqlx::test(migrations = "./migrations")]`.
 - `2026-12-02` — `T2-01`, `T2-02`, dan `T2-03` selesai. Menambahkan `chrono` `0.4` (`serde`) dan `chrono-tz` `0.10.4` (`Asia/Jakarta`), helper waktu `util/time.rs` (format ISO 8601 `+07:00`), endpoint `GET /api/studio`, service murni `calculate_availability`, dan `GET /api/availability?date=`. Error `VALIDATION_ERROR` memakai `details.fields.date` berupa objek `{ "date": "<pesan>" }`. Cache `.sqlx/` diperbarui.
+- `2026-12-02` — `T2-04` s.d. `T2-07` selesai. Menambahkan `rand` `0.10` (`0.10.4`) dan `uuid` `1` (`v4`, `serde`), `util/phone.rs` (`628...`), `util/code.rs` (10 karakter tanpa `0/O/1/I`), validasi & aturan bisnis booking, transaksi `POST /api/bookings` dengan `pg_advisory_xact_lock` + cek `blocked_slots` + pemetaan `bookings_no_overlap` (`23P01`) ke `409 SLOT_TAKEN` (sementara `payment: null`), `GET /api/bookings/{code}`, serta test kondisi balapan. Cache `.sqlx/` diperbarui.

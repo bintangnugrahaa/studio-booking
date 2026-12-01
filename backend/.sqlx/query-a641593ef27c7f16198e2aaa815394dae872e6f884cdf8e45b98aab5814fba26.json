@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO payments (\n                booking_id,\n                midtrans_order_id,\n                gross_amount,\n                status,\n                qr_string,\n                qr_url,\n                expires_at\n            )\n            VALUES (\n                $1,\n                $2,\n                200000,\n                'pending',\n                '000201010212...',\n                'https://api.sandbox.midtrans.com/v2/qris/test/qr-code',\n                $3\n            )\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a641593ef27c7f16198e2aaa815394dae872e6f884cdf8e45b98aab5814fba26"
+}

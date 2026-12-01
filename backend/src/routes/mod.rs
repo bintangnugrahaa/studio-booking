@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::http::{HeaderValue, Method, StatusCode, header};
-use axum::routing::get;
+use axum::routing::{get, post};
 use tower_http::cors::CorsLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
@@ -11,6 +11,7 @@ use tracing::Level;
 use crate::state::AppState;
 
 pub mod availability;
+pub mod bookings;
 pub mod health;
 pub mod studio;
 
@@ -40,6 +41,8 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         .route("/api/health", get(health::health))
         .route("/api/studio", get(studio::get_studio))
         .route("/api/availability", get(availability::get_availability))
+        .route("/api/bookings", post(bookings::create_booking))
+        .route("/api/bookings/{code}", get(bookings::get_booking))
         .with_state(state)
         .layer(timeout)
         .layer(trace)
@@ -328,6 +331,444 @@ mod tests {
                 true,  // 20:00
             ]
         );
+
+        server.abort();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn create_and_get_booking_end_to_end_contract_and_privacy(pool: PgPool) {
+        let target_date = time::today_wib(Utc::now()) + Duration::days(2);
+        let date_str = target_date.format("%Y-%m-%d").to_string();
+        let (addr, server) = spawn_test_server(pool.clone()).await;
+        let client = reqwest::Client::new();
+
+        let create_resp = client
+            .post(format!("http://{addr}/api/bookings"))
+            .json(&json!({
+                "start_at": format!("{date_str}T09:00:00+07:00"),
+                "duration_hours": 2,
+                "customer_name": "Budi Santoso",
+                "customer_phone": "0812-3456-7890",
+                "customer_email": "budi@example.com",
+                "notes": "Bawa 3 orang"
+            }))
+            .send()
+            .await
+            .expect("create booking request should succeed");
+
+        assert_eq!(create_resp.status(), StatusCode::CREATED);
+        let create_body: Value = create_resp.json().await.expect("valid json");
+
+        let code = create_body["booking"]["code"]
+            .as_str()
+            .expect("booking.code string")
+            .to_string();
+        assert_eq!(code.len(), 10);
+        for forbidden in ['0', 'O', '1', 'I'] {
+            assert!(!code.contains(forbidden));
+        }
+
+        assert_eq!(create_body["booking"]["status"], "pending_payment");
+        assert_eq!(
+            create_body["booking"]["start_at"],
+            format!("{date_str}T09:00:00+07:00")
+        );
+        assert_eq!(
+            create_body["booking"]["end_at"],
+            format!("{date_str}T11:00:00+07:00")
+        );
+        assert_eq!(create_body["booking"]["duration_hours"], 2);
+        assert_eq!(create_body["booking"]["total_amount"], 200_000);
+        assert_eq!(create_body["booking"]["customer_name"], "Budi Santoso");
+        assert!(create_body["booking"]["expires_at"].is_string());
+        assert!(create_body.get("payment").is_some());
+        assert!(create_body["payment"].is_null());
+
+        let booking_obj = create_body["booking"]
+            .as_object()
+            .expect("booking should be object");
+        for hidden_key in ["id", "customer_phone", "customer_email", "notes"] {
+            assert!(!booking_obj.contains_key(hidden_key));
+        }
+
+        // Verify normalized phone, notes, and 15-minute expiry stored in PostgreSQL.
+        let stored = sqlx::query!(
+            r#"
+            SELECT id, customer_phone, customer_email, notes, created_at, expires_at
+            FROM bookings
+            WHERE code = $1
+            "#,
+            code,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("stored booking should exist");
+        assert_eq!(stored.customer_phone, "6281234567890");
+        assert_eq!(stored.customer_email, "budi@example.com");
+        assert_eq!(stored.notes.as_deref(), Some("Bawa 3 orang"));
+        assert_eq!(stored.expires_at - stored.created_at, Duration::minutes(15));
+
+        // GET /api/bookings/{code} while payment is null
+        let get_resp = client
+            .get(format!("http://{addr}/api/bookings/{code}"))
+            .send()
+            .await
+            .expect("get booking request should succeed");
+        assert_eq!(get_resp.status(), StatusCode::OK);
+        let get_body: Value = get_resp.json().await.expect("valid json");
+        assert_eq!(get_body["booking"], create_body["booking"]);
+        assert!(get_body["payment"].is_null());
+
+        // When a pending payment exists, qr_url & qr_string are returned.
+        sqlx::query!(
+            r#"
+            INSERT INTO payments (
+                booking_id,
+                midtrans_order_id,
+                gross_amount,
+                status,
+                qr_string,
+                qr_url,
+                expires_at
+            )
+            VALUES (
+                $1,
+                $2,
+                200000,
+                'pending',
+                '000201010212...',
+                'https://api.sandbox.midtrans.com/v2/qris/test/qr-code',
+                $3
+            )
+            "#,
+            stored.id,
+            format!("BK-{code}"),
+            stored.expires_at,
+        )
+        .execute(&pool)
+        .await
+        .expect("pending payment insert");
+
+        let pending_resp = client
+            .get(format!("http://{addr}/api/bookings/{code}"))
+            .send()
+            .await
+            .expect("get booking should succeed");
+        assert_eq!(pending_resp.status(), StatusCode::OK);
+        let pending_body: Value = pending_resp.json().await.expect("valid json");
+        assert_eq!(pending_body["payment"]["status"], "pending");
+        assert_eq!(pending_body["payment"]["gross_amount"], 200_000);
+        assert_eq!(
+            pending_body["payment"]["qr_url"],
+            "https://api.sandbox.midtrans.com/v2/qris/test/qr-code"
+        );
+        assert_eq!(pending_body["payment"]["qr_string"], "000201010212...");
+        assert!(pending_body["payment"]["paid_at"].is_null());
+
+        // Once settled, qr_url & qr_string become null and paid_at is populated in WIB.
+        let paid_at = time::wib_date_hour_to_utc(target_date, 8).expect("valid utc");
+        sqlx::query!(
+            r#"
+            UPDATE payments
+            SET status = 'settlement', paid_at = $2, updated_at = now()
+            WHERE booking_id = $1
+            "#,
+            stored.id,
+            paid_at,
+        )
+        .execute(&pool)
+        .await
+        .expect("payment update");
+        sqlx::query!(
+            r#"
+            UPDATE bookings
+            SET status = 'confirmed', updated_at = now()
+            WHERE id = $1
+            "#,
+            stored.id,
+        )
+        .execute(&pool)
+        .await
+        .expect("booking update");
+
+        let settled_resp = client
+            .get(format!("http://{addr}/api/bookings/{code}"))
+            .send()
+            .await
+            .expect("get settled booking");
+        assert_eq!(settled_resp.status(), StatusCode::OK);
+        let settled_body: Value = settled_resp.json().await.expect("valid json");
+        assert_eq!(settled_body["booking"]["status"], "confirmed");
+        assert_eq!(settled_body["payment"]["status"], "settlement");
+        assert!(settled_body["payment"]["qr_url"].is_null());
+        assert!(settled_body["payment"]["qr_string"].is_null());
+        assert_eq!(
+            settled_body["payment"]["paid_at"],
+            format!("{date_str}T08:00:00+07:00")
+        );
+
+        // Unknown booking code -> 404 NOT_FOUND
+        let missing = client
+            .get(format!("http://{addr}/api/bookings/UNKNOWN999"))
+            .send()
+            .await
+            .expect("missing booking request");
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        let missing_body: Value = missing.json().await.expect("valid json");
+        assert_eq!(missing_body["error"]["code"], "NOT_FOUND");
+
+        server.abort();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn create_booking_validates_inputs_rules_and_blocked_slots(pool: PgPool) {
+        let tomorrow = time::today_wib(Utc::now()) + Duration::days(1);
+        let tomorrow_str = tomorrow.format("%Y-%m-%d").to_string();
+
+        let block_start = time::wib_date_hour_to_utc(tomorrow, 13).expect("valid start");
+        let block_end = time::wib_date_hour_to_utc(tomorrow, 15).expect("valid end");
+        sqlx::query!(
+            r#"
+            INSERT INTO blocked_slots (start_at, end_at, reason)
+            VALUES ($1, $2, 'Maintenance')
+            "#,
+            block_start,
+            block_end,
+        )
+        .execute(&pool)
+        .await
+        .expect("blocked slot should insert");
+
+        let (addr, server) = spawn_test_server(pool).await;
+        let client = reqwest::Client::new();
+
+        // Malformed JSON -> 400 VALIDATION_ERROR
+        let malformed = client
+            .post(format!("http://{addr}/api/bookings"))
+            .header("Content-Type", "application/json")
+            .body("{invalid-json")
+            .send()
+            .await
+            .expect("request succeeds");
+        assert_eq!(malformed.status(), StatusCode::BAD_REQUEST);
+        let malformed_body: Value = malformed.json().await.expect("valid json");
+        assert_eq!(malformed_body["error"]["code"], "VALIDATION_ERROR");
+
+        // Invalid fields -> 400 VALIDATION_ERROR with details.fields
+        let bad_fields = client
+            .post(format!("http://{addr}/api/bookings"))
+            .json(&json!({
+                "start_at": format!("{tomorrow_str}T10:30:00+07:00"),
+                "duration_hours": 0,
+                "customer_name": "A",
+                "customer_phone": "0211234567",
+                "customer_email": "budi@invalid"
+            }))
+            .send()
+            .await
+            .expect("request succeeds");
+        assert_eq!(bad_fields.status(), StatusCode::BAD_REQUEST);
+        let bad_fields_body: Value = bad_fields.json().await.expect("valid json");
+        assert_eq!(bad_fields_body["error"]["code"], "VALIDATION_ERROR");
+        let fields = bad_fields_body["error"]["details"]["fields"]
+            .as_object()
+            .expect("fields object");
+        assert!(fields.contains_key("start_at"));
+        assert!(fields.contains_key("duration_hours"));
+        assert!(fields.contains_key("customer_name"));
+        assert!(fields.contains_key("customer_phone"));
+        assert!(fields.contains_key("customer_email"));
+
+        // Outside rules (exceeds max_hours_per_booking=4) -> 422 OUTSIDE_RULES
+        let outside = client
+            .post(format!("http://{addr}/api/bookings"))
+            .json(&json!({
+                "start_at": format!("{tomorrow_str}T09:00:00+07:00"),
+                "duration_hours": 5,
+                "customer_name": "Budi Santoso",
+                "customer_phone": "081234567890",
+                "customer_email": "budi@example.com"
+            }))
+            .send()
+            .await
+            .expect("request succeeds");
+        assert_eq!(outside.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let outside_body: Value = outside.json().await.expect("valid json");
+        assert_eq!(outside_body["error"]["code"], "OUTSIDE_RULES");
+
+        // Overlaps blocked_slots [13:00, 15:00) -> 409 SLOT_TAKEN
+        let blocked = client
+            .post(format!("http://{addr}/api/bookings"))
+            .json(&json!({
+                "start_at": format!("{tomorrow_str}T12:00:00+07:00"),
+                "duration_hours": 2,
+                "customer_name": "Budi Santoso",
+                "customer_phone": "081234567890",
+                "customer_email": "budi@example.com"
+            }))
+            .send()
+            .await
+            .expect("request succeeds");
+        assert_eq!(blocked.status(), StatusCode::CONFLICT);
+        let blocked_body: Value = blocked.json().await.expect("valid json");
+        assert_eq!(blocked_body["error"]["code"], "SLOT_TAKEN");
+
+        // Adjacent after block [15:00, 17:00) -> 201 Created
+        let adjacent = client
+            .post(format!("http://{addr}/api/bookings"))
+            .json(&json!({
+                "start_at": format!("{tomorrow_str}T15:00:00+07:00"),
+                "duration_hours": 2,
+                "customer_name": "Budi Santoso",
+                "customer_phone": "+6281234567890",
+                "customer_email": "budi@example.com"
+            }))
+            .send()
+            .await
+            .expect("request succeeds");
+        assert_eq!(adjacent.status(), StatusCode::CREATED);
+
+        server.abort();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn concurrent_booking_race_allows_exactly_one_201_and_one_409_slot_taken(pool: PgPool) {
+        use std::sync::Arc;
+        use tokio::sync::Barrier;
+
+        let target_date = time::today_wib(Utc::now()) + Duration::days(3);
+        let date_str = target_date.format("%Y-%m-%d").to_string();
+        let (addr, server) = spawn_test_server(pool.clone()).await;
+        let client = reqwest::Client::new();
+
+        // Scenario 1: Exact same slot fired simultaneously by two clients.
+        let barrier = Arc::new(Barrier::new(2));
+        let mut handles = Vec::with_capacity(2);
+        for (idx, phone) in ["081234567890", "081299998888"].into_iter().enumerate() {
+            let client = client.clone();
+            let barrier = Arc::clone(&barrier);
+            let date_str = date_str.clone();
+            handles.push(tokio::spawn(async move {
+                barrier.wait().await;
+                let resp = client
+                    .post(format!("http://{addr}/api/bookings"))
+                    .json(&json!({
+                        "start_at": format!("{date_str}T10:00:00+07:00"),
+                        "duration_hours": 2,
+                        "customer_name": format!("Pelanggan {}", idx + 1),
+                        "customer_phone": phone,
+                        "customer_email": format!("pelanggan{}@example.com", idx + 1)
+                    }))
+                    .send()
+                    .await
+                    .expect("concurrent request should complete");
+                let status = resp.status();
+                let body: Value = resp.json().await.expect("valid json");
+                (status, body)
+            }));
+        }
+
+        let mut results = Vec::with_capacity(2);
+        for handle in handles {
+            results.push(handle.await.expect("task should join"));
+        }
+
+        let created_count = results
+            .iter()
+            .filter(|(status, _)| *status == StatusCode::CREATED)
+            .count();
+        let conflict_count = results
+            .iter()
+            .filter(|(status, _)| *status == StatusCode::CONFLICT)
+            .count();
+
+        assert_eq!(created_count, 1, "expected exactly one 201: {results:?}");
+        assert_eq!(conflict_count, 1, "expected exactly one 409: {results:?}");
+
+        let (_, conflict_body) = results
+            .iter()
+            .find(|(status, _)| *status == StatusCode::CONFLICT)
+            .expect("one conflict result");
+        assert_eq!(conflict_body["error"]["code"], "SLOT_TAKEN");
+
+        let start_10 = time::wib_date_hour_to_utc(target_date, 10).expect("valid start");
+        let end_12 = time::wib_date_hour_to_utc(target_date, 12).expect("valid end");
+        let stored_count = sqlx::query_scalar!(
+            r#"
+            SELECT COUNT(*) AS "count!"
+            FROM bookings
+            WHERE status IN ('pending_payment', 'confirmed')
+              AND tstzrange(start_at, end_at, '[)') && tstzrange($1, $2, '[)')
+            "#,
+            start_10,
+            end_12,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("count query should succeed");
+        assert_eq!(stored_count, 1);
+
+        // Scenario 2: Partial overlap (14:00-16:00 vs 15:00-17:00) fired simultaneously.
+        let barrier_partial = Arc::new(Barrier::new(2));
+        let mut partial_handles = Vec::with_capacity(2);
+        for (hour, phone) in [(14, "081211112222"), (15, "081233334444")] {
+            let client = client.clone();
+            let barrier = Arc::clone(&barrier_partial);
+            let date_str = date_str.clone();
+            partial_handles.push(tokio::spawn(async move {
+                barrier.wait().await;
+                let resp = client
+                    .post(format!("http://{addr}/api/bookings"))
+                    .json(&json!({
+                        "start_at": format!("{date_str}T{hour:02}:00:00+07:00"),
+                        "duration_hours": 2,
+                        "customer_name": "Pelanggan Overlap",
+                        "customer_phone": phone,
+                        "customer_email": "overlap@example.com"
+                    }))
+                    .send()
+                    .await
+                    .expect("concurrent partial overlap request should complete");
+                let status = resp.status();
+                let body: Value = resp.json().await.expect("valid json");
+                (status, body)
+            }));
+        }
+
+        let mut partial_results = Vec::with_capacity(2);
+        for handle in partial_handles {
+            partial_results.push(handle.await.expect("task should join"));
+        }
+
+        assert_eq!(
+            partial_results
+                .iter()
+                .filter(|(s, _)| *s == StatusCode::CREATED)
+                .count(),
+            1
+        );
+        let partial_conflict = partial_results
+            .iter()
+            .find(|(s, _)| *s == StatusCode::CONFLICT)
+            .expect("one partial overlap conflict");
+        assert_eq!(partial_conflict.1["error"]["code"], "SLOT_TAKEN");
+
+        let start_14 = time::wib_date_hour_to_utc(target_date, 14).expect("valid start");
+        let end_17 = time::wib_date_hour_to_utc(target_date, 17).expect("valid end");
+        let partial_stored = sqlx::query_scalar!(
+            r#"
+            SELECT COUNT(*) AS "count!"
+            FROM bookings
+            WHERE status IN ('pending_payment', 'confirmed')
+              AND tstzrange(start_at, end_at, '[)') && tstzrange($1, $2, '[)')
+            "#,
+            start_14,
+            end_17,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("count query should succeed");
+        assert_eq!(partial_stored, 1);
 
         server.abort();
     }

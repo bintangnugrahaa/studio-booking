@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT COUNT(*) AS \"count!\"\n            FROM bookings\n            WHERE status IN ('pending_payment', 'confirmed')\n              AND tstzrange(start_at, end_at, '[)') && tstzrange($1, $2, '[)')\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "162773aae0190ca94a7d6cbeb7f64e07f6ee8acdacd3cd1b0d1a81d60f3535e2"
+}

@@ -1,5 +1,5 @@
 use anyhow::Context;
-use chrono::{DateTime, FixedOffset, NaiveDate, SecondsFormat, TimeZone, Utc};
+use chrono::{DateTime, FixedOffset, NaiveDate, SecondsFormat, TimeZone, Timelike, Utc};
 use chrono_tz::{Asia, Tz};
 
 /// Canonical timezone name for studio scheduling and API responses.
@@ -16,7 +16,6 @@ pub fn to_wib_fixed(utc: DateTime<Utc>) -> DateTime<FixedOffset> {
 }
 
 /// Convert an Asia/Jakarta timestamp back to UTC.
-#[allow(dead_code)] // Provided as symmetric WIB -> UTC helper for upcoming booking parsing.
 pub fn wib_to_utc(wib: DateTime<Tz>) -> DateTime<Utc> {
     wib.with_timezone(&Utc)
 }
@@ -40,6 +39,44 @@ pub mod wib_iso8601 {
     {
         serializer.serialize_str(&format_wib_iso8601(*dt))
     }
+}
+
+/// Serde serializer for formatting `Option<DateTime<Utc>>` fields in WIB ISO 8601 (`+07:00`) or `null`.
+pub mod wib_iso8601_opt {
+    use chrono::{DateTime, Utc};
+    use serde::Serializer;
+
+    use super::format_wib_iso8601;
+
+    /// Serialize an optional UTC timestamp as an ISO 8601 WIB string or JSON `null`.
+    pub fn serialize<S>(dt: &Option<DateTime<Utc>>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match dt {
+            Some(value) => serializer.serialize_str(&format_wib_iso8601(*value)),
+            None => serializer.serialize_none(),
+        }
+    }
+}
+
+/// Parse an RFC 3339 / ISO 8601 timestamp and ensure it aligns to a whole hour in WIB.
+pub fn parse_rfc3339_wib_round_hour(raw: &str) -> Result<DateTime<Utc>, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Waktu mulai wajib diisi.");
+    }
+
+    let parsed = DateTime::parse_from_rfc3339(trimmed).map_err(
+        |_| "Format waktu mulai harus ISO 8601 yang valid (contoh: 2026-12-10T09:00:00+07:00).",
+    )?;
+    let wib = to_wib(parsed.with_timezone(&Utc));
+
+    if wib.minute() != 0 || wib.second() != 0 || wib.nanosecond() != 0 {
+        return Err("Waktu mulai harus tepat di jam bulat (menit dan detik 00).");
+    }
+
+    Ok(wib_to_utc(wib))
 }
 
 /// Return the current calendar date in WIB for a given UTC instant.
@@ -177,6 +214,30 @@ mod tests {
         ] {
             assert!(
                 parse_wib_date(invalid).is_err(),
+                "expected err for {invalid}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_rfc3339_wib_round_hour_accepts_whole_hours_and_rejects_minutes() {
+        let parsed_wib = parse_rfc3339_wib_round_hour("2026-12-10T09:00:00+07:00")
+            .expect("valid WIB round hour");
+        let parsed_utc =
+            parse_rfc3339_wib_round_hour("2026-12-10T02:00:00Z").expect("valid UTC equivalent");
+        assert_eq!(parsed_wib, parsed_utc);
+        assert_eq!(format_wib_iso8601(parsed_wib), "2026-12-10T09:00:00+07:00");
+
+        for invalid in [
+            "",
+            "2026-12-10 09:00:00",
+            "2026-12-10T09:30:00+07:00",
+            "2026-12-10T09:00:01+07:00",
+            "2026-12-10T09:00:00.100+07:00",
+            "not-a-timestamp",
+        ] {
+            assert!(
+                parse_rfc3339_wib_round_hour(invalid).is_err(),
                 "expected err for {invalid}"
             );
         }

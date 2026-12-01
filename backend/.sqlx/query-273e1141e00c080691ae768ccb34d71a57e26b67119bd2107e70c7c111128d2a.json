@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            status AS \"status: PaymentStatus\",\n            gross_amount,\n            qr_url,\n            qr_string,\n            expires_at,\n            paid_at\n        FROM payments\n        WHERE booking_id = $1\n        ORDER BY created_at DESC\n        LIMIT 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status: PaymentStatus",
+        "type_info": {
+          "Custom": {
+            "name": "payment_status",
+            "kind": {
+              "Enum": [
+                "pending",
+                "settlement",
+                "expire",
+                "cancel",
+                "deny"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "gross_amount",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 2,
+        "name": "qr_url",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "qr_string",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "expires_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 5,
+        "name": "paid_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "273e1141e00c080691ae768ccb34d71a57e26b67119bd2107e70c7c111128d2a"
+}
