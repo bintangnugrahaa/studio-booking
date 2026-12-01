@@ -9,17 +9,15 @@ Terakhir diperbarui: 2026-12-02
 
 ## 🔄 Doing
 
-_(kosong — lanjut ke T0-03)_
+_(kosong — lanjut ke T0-05)_
 
 ---
 
 ## 📋 To Do
 
 ### Fase 0 — Fondasi
-- [ ] **T0-03** Backend skeleton: Axum + Tokio + config dari env + `GET /api/health` + logging `tracing`
-- [ ] **T0-04** Koneksi SQLx `PgPool` + migrasi otomatis saat startup (opsional via flag)
 - [ ] **T0-05** Frontend skeleton: Vite + React + TS + Tailwind 4 + shadcn init + React Router + React Query
-- [ ] **T0-06** Konfigurasi CORS dan proxy dev frontend → backend
+- [ ] **T0-06** Konfigurasi CORS dan proxy dev frontend → backend *(CORS backend sudah selesai; tinggal proxy dev Vite setelah T0-05)*
 
 ### Fase 1 — Database
 - [ ] **T1-01** Migrasi: ekstensi `btree_gist`, tabel `studio_settings` + seed 1 baris
@@ -81,6 +79,8 @@ _(kosong — lanjut ke T0-03)_
 - [x] **T-DOC** Dokumen perencanaan dibuat (`AGENTS.md`, `PRD.md`, `TECH_STACK.md`, `TASKS.md`, `ARCHITECTURE.md`, `DATABASE.md`, `API.md`, `DESIGN.md`)
 - [x] **T0-01** Inisialisasi repo, struktur folder sesuai `ARCHITECTURE.md`, `.gitignore`, `.env.example`
 - [x] **T0-02** `docker-compose.yml` dengan service `db` (PostgreSQL 17), volume, healthcheck
+- [x] **T0-03** Backend skeleton: Axum + Tokio + config dari env + `GET /api/health` + logging `tracing`
+- [x] **T0-04** Koneksi SQLx `PgPool` + migrasi otomatis saat startup (selalu dijalankan via `sqlx::migrate!()`)
 
 ---
 
@@ -102,3 +102,4 @@ _Catat ide baru di sini. Review hanya setelah semua fase di atas selesai._
 _Tulis keputusan penting, blocker, atau hal yang perlu diingat sesi berikutnya. Contoh:_
 
 - `YYYY-MM-DD` — _(contoh)_ Memilih advisory lock di transaksi booking untuk cek blokir + booking sekaligus.
+- `2026-12-02` — `T0-03`, `T0-04`, dan CORS backend `T0-06` selesai. Catatan: `reqwest` dikunci di `0.12.28` (`rustls-tls`, `json`; dukungan `.form()` bawaan tanpa fitur `form` terpisah yang baru ada di `0.13`), dan migrasi startup `sqlx::migrate!()` dijalankan langsung tanpa env flag tambahan.
