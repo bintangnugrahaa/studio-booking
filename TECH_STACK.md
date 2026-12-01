@@ -49,7 +49,8 @@ Selain daftar ini: **tanya dulu.** (Tidak ada ORM lain, tidak ada crate JWT/auth
 | `react-router-dom` | Routing halaman |
 | `@tanstack/react-query` | Fetch, cache, polling status booking |
 | `react-hook-form`, `zod`, `@hookform/resolvers` | Form & validasi |
-| `clsx`, `tailwind-merge`, `class-variance-authority` | Utilitas class (dibawa shadcn) |
+| `clsx`, `tailwind-merge`, `class-variance-authority` (atau `cn`, `radix-ui`, `tw-animate-css` bawaan `shadcn@latest`) | Utilitas class & primitif UI (dibawa shadcn) |
+| `sonner` | Toast notifikasi (dibawa komponen `sonner` shadcn; tema fixed `light` tanpa `next-themes`) |
 
 Tidak dipakai: Redux/Zustand, axios, moment/dayjs/date-fns (pakai `Intl.DateTimeFormat`), CSS-in-JS, UI library lain (MUI, Chakra, Ant).
 
