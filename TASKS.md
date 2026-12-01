@@ -3,21 +3,19 @@
 > **Aturan:** Maksimal **1 tugas di Doing**. Pindahkan tugas dengan mengedit file ini. Setiap commit menyebut ID tugas (mis. `feat: availability (T2-03)`).
 > Urutan pengerjaan: dari atas ke bawah. Jangan lompat fase kecuali disetujui.
 
-Terakhir diperbarui: _(isi tanggal saat mengedit)_
+Terakhir diperbarui: 2026-12-02
 
 ---
 
 ## 🔄 Doing
 
-_(kosong — mulai dari T0-01)_
+_(kosong — lanjut ke T0-03)_
 
 ---
 
 ## 📋 To Do
 
 ### Fase 0 — Fondasi
-- [ ] **T0-01** Inisialisasi repo, struktur folder sesuai `ARCHITECTURE.md`, `.gitignore`, `.env.example`
-- [ ] **T0-02** `docker-compose.yml` dengan service `db` (PostgreSQL 17), volume, healthcheck
 - [ ] **T0-03** Backend skeleton: Axum + Tokio + config dari env + `GET /api/health` + logging `tracing`
 - [ ] **T0-04** Koneksi SQLx `PgPool` + migrasi otomatis saat startup (opsional via flag)
 - [ ] **T0-05** Frontend skeleton: Vite + React + TS + Tailwind 4 + shadcn init + React Router + React Query
@@ -81,6 +79,8 @@ _(kosong — mulai dari T0-01)_
 ## ✅ Done
 
 - [x] **T-DOC** Dokumen perencanaan dibuat (`AGENTS.md`, `PRD.md`, `TECH_STACK.md`, `TASKS.md`, `ARCHITECTURE.md`, `DATABASE.md`, `API.md`, `DESIGN.md`)
+- [x] **T0-01** Inisialisasi repo, struktur folder sesuai `ARCHITECTURE.md`, `.gitignore`, `.env.example`
+- [x] **T0-02** `docker-compose.yml` dengan service `db` (PostgreSQL 17), volume, healthcheck
 
 ---
 

@@ -1,0 +1,29 @@
+# Environment
+.env
+.env.*
+!.env.example
+
+# Rust / Backend
+target/
+**/*.rs.bk
+*.pdb
+
+# Frontend / Node
+node_modules/
+dist/
+*.local
+.vite/
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
