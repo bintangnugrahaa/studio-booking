@@ -1,0 +1,104 @@
+# TASKS.md — Papan Tugas
+
+> **Aturan:** Maksimal **1 tugas di Doing**. Pindahkan tugas dengan mengedit file ini. Setiap commit menyebut ID tugas (mis. `feat: availability (T2-03)`).
+> Urutan pengerjaan: dari atas ke bawah. Jangan lompat fase kecuali disetujui.
+
+Terakhir diperbarui: _(isi tanggal saat mengedit)_
+
+---
+
+## 🔄 Doing
+
+_(kosong — mulai dari T0-01)_
+
+---
+
+## 📋 To Do
+
+### Fase 0 — Fondasi
+- [ ] **T0-01** Inisialisasi repo, struktur folder sesuai `ARCHITECTURE.md`, `.gitignore`, `.env.example`
+- [ ] **T0-02** `docker-compose.yml` dengan service `db` (PostgreSQL 17), volume, healthcheck
+- [ ] **T0-03** Backend skeleton: Axum + Tokio + config dari env + `GET /api/health` + logging `tracing`
+- [ ] **T0-04** Koneksi SQLx `PgPool` + migrasi otomatis saat startup (opsional via flag)
+- [ ] **T0-05** Frontend skeleton: Vite + React + TS + Tailwind 4 + shadcn init + React Router + React Query
+- [ ] **T0-06** Konfigurasi CORS dan proxy dev frontend → backend
+
+### Fase 1 — Database
+- [ ] **T1-01** Migrasi: ekstensi `btree_gist`, tabel `studio_settings` + seed 1 baris
+- [ ] **T1-02** Migrasi: tabel `bookings` + exclusion constraint anti double-booking
+- [ ] **T1-03** Migrasi: tabel `payments`, `notifications`, `blocked_slots`
+- [ ] **T1-04** `cargo sqlx prepare` + test konstrain overlap (dua booking sama → error)
+
+### Fase 2 — Jadwal & Booking (backend)
+- [ ] **T2-01** `GET /api/studio`
+- [ ] **T2-02** Service ketersediaan: hitung slot per tanggal (jam operasional, booking aktif, blokir, lewat waktu, lead time)
+- [ ] **T2-03** `GET /api/availability?date=`
+- [ ] **T2-04** Validasi input booking + normalisasi nomor WA + generator kode booking
+- [ ] **T2-05** `POST /api/bookings` (tanpa pembayaran dulu): transaksi, advisory lock, tangani `SLOT_TAKEN`
+- [ ] **T2-06** `GET /api/bookings/{code}`
+- [ ] **T2-07** Test: kondisi balapan (dua request bersamaan, satu menang)
+
+### Fase 3 — Pembayaran QRIS
+- [ ] **T3-01** Klien Midtrans (`integrations/midtrans.rs`): charge QRIS + `custom_expiry` 15 menit
+- [ ] **T3-02** Integrasikan charge ke `POST /api/bookings` (simpan `payments`, kembalikan `qr_url`/`qr_string`)
+- [ ] **T3-03** `POST /api/payments/midtrans/notification`: verifikasi signature, update idempoten
+- [ ] **T3-04** Test webhook: signature salah ditolak, kirim ganda aman, transisi status benar
+- [ ] **T3-05** Job expire booking (tiap menit): `pending_payment` lewat `expires_at` → `expired`
+
+### Fase 4 — Notifikasi
+- [ ] **T4-01** Klien Fonnte (`integrations/fonnte.rs`)
+- [ ] **T4-02** Klien Resend (`integrations/resend.rs`)
+- [ ] **T4-03** Pembuatan baris `notifications` saat booking `confirmed` (konfirmasi, H-1, 2 jam; lewati yang sudah lewat)
+- [ ] **T4-04** Job pengirim notifikasi (tiap menit): kirim yang jatuh tempo, retry maks. 3×, lewati jika booking tidak `confirmed`
+- [ ] **T4-05** Template pesan WA & email (Bahasa Indonesia, ringkas)
+- [ ] **T4-06** Test aturan reminder (booking < 24 jam, pembatalan, retry)
+
+### Fase 5 — Frontend Pelanggan
+- [ ] **T5-01** Layout, tema & token sesuai `DESIGN.md`, komponen dasar shadcn
+- [ ] **T5-02** Halaman `/`: pilih tanggal + grid slot + durasi
+- [ ] **T5-03** Form data pelanggan (react-hook-form + zod) + kirim booking
+- [ ] **T5-04** Halaman `/booking/:code`: QR, nominal, hitung mundur, polling status
+- [ ] **T5-05** State: berhasil, expired, dibatalkan, error (slot diambil orang lain)
+- [ ] **T5-06** Uji layar HP 360px
+
+### Fase 6 — Admin
+- [ ] **T6-01** Middleware `ADMIN_TOKEN` (Bearer) di backend
+- [ ] **T6-02** `GET /api/admin/bookings` + `GET /api/admin/bookings/{id}`
+- [ ] **T6-03** `POST /api/admin/bookings/{id}/cancel`
+- [ ] **T6-04** `GET/POST/DELETE /api/admin/blocked-slots`
+- [ ] **T6-05** Frontend `/admin` login + daftar booking + detail + batalkan
+- [ ] **T6-06** Frontend `/admin/blocks`: kelola blokir slot
+
+### Fase 7 — Rilis
+- [ ] **T7-01** Dockerfile backend (multi-stage, `SQLX_OFFLINE=true`) dan frontend (build statis + nginx)
+- [ ] **T7-02** `docker compose up --build` jalan penuh dari nol
+- [ ] **T7-03** CI GitHub Actions: fmt, clippy, test, lint, build
+- [ ] **T7-04** Uji end-to-end di Midtrans Sandbox (bayar, webhook, notifikasi)
+- [ ] **T7-05** README singkat + panduan deploy + checklist go-live (kunci production Midtrans, domain email Resend, perangkat Fonnte tersambung)
+
+---
+
+## ✅ Done
+
+- [x] **T-DOC** Dokumen perencanaan dibuat (`AGENTS.md`, `PRD.md`, `TECH_STACK.md`, `TASKS.md`, `ARCHITECTURE.md`, `DATABASE.md`, `API.md`, `DESIGN.md`)
+
+---
+
+## 🗃️ Backlog (ide di luar MVP — JANGAN dikerjakan)
+
+_Catat ide baru di sini. Review hanya setelah semua fase di atas selesai._
+
+- Reschedule / pembatalan mandiri pelanggan
+- Refund otomatis via Midtrans
+- Banyak ruangan / cabang
+- Harga dinamis & kode promo
+- Notifikasi ke admin
+- Panel pengaturan jam & harga di UI
+
+---
+
+## 📝 Catatan Sesi
+
+_Tulis keputusan penting, blocker, atau hal yang perlu diingat sesi berikutnya. Contoh:_
+
+- `YYYY-MM-DD` — _(contoh)_ Memilih advisory lock di transaksi booking untuk cek blokir + booking sekaligus.
