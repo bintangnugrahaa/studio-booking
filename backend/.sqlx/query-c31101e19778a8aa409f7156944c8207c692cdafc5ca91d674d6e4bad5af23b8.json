@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO studio_settings (id, name, price_per_hour)\n        VALUES (2, 'Studio Kedua', 120000)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "c31101e19778a8aa409f7156944c8207c692cdafc5ca91d674d6e4bad5af23b8"
+}

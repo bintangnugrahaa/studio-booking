@@ -9,17 +9,11 @@ Terakhir diperbarui: 2026-12-02
 
 ## 🔄 Doing
 
-_(kosong — lanjut ke T1-01)_
+_(kosong — lanjut ke T2-01)_
 
 ---
 
 ## 📋 To Do
-
-### Fase 1 — Database
-- [ ] **T1-01** Migrasi: ekstensi `btree_gist`, tabel `studio_settings` + seed 1 baris
-- [ ] **T1-02** Migrasi: tabel `bookings` + exclusion constraint anti double-booking
-- [ ] **T1-03** Migrasi: tabel `payments`, `notifications`, `blocked_slots`
-- [ ] **T1-04** `cargo sqlx prepare` + test konstrain overlap (dua booking sama → error)
 
 ### Fase 2 — Jadwal & Booking (backend)
 - [ ] **T2-01** `GET /api/studio`
@@ -79,6 +73,10 @@ _(kosong — lanjut ke T1-01)_
 - [x] **T0-04** Koneksi SQLx `PgPool` + migrasi otomatis saat startup (selalu dijalankan via `sqlx::migrate!()`)
 - [x] **T0-05** Frontend skeleton: Vite + React + TS + Tailwind 4 + shadcn init + React Router + React Query
 - [x] **T0-06** Konfigurasi CORS dan proxy dev frontend → backend *(CORS backend & proxy dev Vite `/api` selesai)*
+- [x] **T1-01** Migrasi: ekstensi `btree_gist`, tabel `studio_settings` + seed 1 baris
+- [x] **T1-02** Migrasi: tabel `bookings` + exclusion constraint anti double-booking
+- [x] **T1-03** Migrasi: tabel `payments`, `notifications`, `blocked_slots`
+- [x] **T1-04** `cargo sqlx prepare` + test konstrain overlap (dua booking sama → error)
 
 ---
 
@@ -102,3 +100,4 @@ _Tulis keputusan penting, blocker, atau hal yang perlu diingat sesi berikutnya. 
 - `YYYY-MM-DD` — _(contoh)_ Memilih advisory lock di transaksi booking untuk cek blokir + booking sekaligus.
 - `2026-12-02` — `T0-03`, `T0-04`, dan CORS backend `T0-06` selesai. Catatan: `reqwest` dikunci di `0.12.28` (`rustls-tls`, `json`; dukungan `.form()` bawaan tanpa fitur `form` terpisah yang baru ada di `0.13`), dan migrasi startup `sqlx::migrate!()` dijalankan langsung tanpa env flag tambahan.
 - `2026-12-02` — `T0-05` dan `T0-06` selesai. Catatan: tetap mengunci `vite` `7.3.8`, `@vitejs/plugin-react` `5.2.0`, dan `typescript` `5.9.3` (sesuai major di `TECH_STACK.md`); `shadcn@4.23.1` (`radix-nova`) memakai `sonner` dengan tema fixed `"light"` tanpa `next-themes`, font Inter dari Google Fonts (tanpa `@fontsource-variable/geist`), serta `react-refresh/only-export-components` dimatikan khusus untuk `src/components/ui/**`. Verifikasi render UI di Chrome belum sempat dijalankan lewat tool browser karena Chrome remote debugging belum aktif (`DevToolsActivePort` tidak ditemukan).
+- `2026-12-02` — `T1-01` s.d. `T1-04` selesai. `sqlx-cli` `0.8.6` terpasang, migrasi `0001`–`0003` dijalankan ke DB lokal, `.sqlx/` disiapkan dengan `cargo sqlx prepare -- --all-targets` agar makro `sqlx::query!` di integration test `backend/tests/db_constraints.rs` juga ikut ter-cache untuk `SQLX_OFFLINE=true`, dan 5 integration test konstrain lulus via `#[sqlx::test(migrations = "./migrations")]`.

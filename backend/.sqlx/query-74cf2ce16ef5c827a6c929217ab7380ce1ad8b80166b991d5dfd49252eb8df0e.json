@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO payments (booking_id, midtrans_order_id, gross_amount, expires_at)\n        VALUES ($1, 'BK-BKNOTE0001', 200000, $2)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "74cf2ce16ef5c827a6c929217ab7380ce1ad8b80166b991d5dfd49252eb8df0e"
+}
