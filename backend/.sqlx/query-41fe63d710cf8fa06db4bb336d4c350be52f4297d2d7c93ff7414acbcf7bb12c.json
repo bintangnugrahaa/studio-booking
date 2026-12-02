@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE payments\n                SET status = $2::text::payment_status, updated_at = now()\n                WHERE booking_id = $1\n                ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "41fe63d710cf8fa06db4bb336d4c350be52f4297d2d7c93ff7414acbcf7bb12c"
+}

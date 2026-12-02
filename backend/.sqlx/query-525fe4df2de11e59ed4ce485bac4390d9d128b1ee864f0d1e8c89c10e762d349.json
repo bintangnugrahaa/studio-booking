@@ -1,0 +1,58 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT\n                midtrans_order_id,\n                midtrans_transaction_id,\n                gross_amount,\n                status::text AS \"status!\",\n                qr_string,\n                qr_url,\n                expires_at\n            FROM payments\n            WHERE booking_id = $1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "midtrans_order_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "midtrans_transaction_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "gross_amount",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 3,
+        "name": "status!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 4,
+        "name": "qr_string",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "qr_url",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "expires_at",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      null,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "525fe4df2de11e59ed4ce485bac4390d9d128b1ee864f0d1e8c89c10e762d349"
+}

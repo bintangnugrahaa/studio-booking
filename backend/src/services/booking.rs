@@ -6,7 +6,9 @@ use sqlx::{Acquire, PgPool};
 
 use crate::db;
 use crate::db::bookings::NewBookingParams;
+use crate::db::payments::NewPaymentParams;
 use crate::error::AppError;
+use crate::integrations::midtrans::{MidtransClient, QrisChargeInput};
 use crate::models::{
     CreateBookingRequest, PublicBookingResponse, PublicPaymentResponse, StudioSettings,
     ValidatedBookingInput,
@@ -293,9 +295,10 @@ pub fn validate_booking_rules(
     })
 }
 
-/// Create a `pending_payment` booking inside one transaction protected by an advisory lock.
+/// Create a `pending_payment` booking, charge Midtrans QRIS, and persist the `pending` payment.
 pub async fn create_booking(
     pool: &PgPool,
+    midtrans: &MidtransClient,
     req: CreateBookingRequest,
     now_utc: DateTime<Utc>,
 ) -> Result<PublicBookingResponse, AppError> {
@@ -357,16 +360,79 @@ pub async fn create_booking(
 
     tx.commit().await?;
 
+    let order_id = format!("BK-{}", record.code);
+    let charge = match midtrans
+        .charge_qris(QrisChargeInput {
+            order_id: &order_id,
+            gross_amount: record.total_amount,
+            expiry_minutes: settings.payment_expiry_minutes,
+            customer_name: &input.customer_name,
+            customer_email: &input.customer_email,
+            customer_phone: &input.customer_phone,
+        })
+        .await
+    {
+        Ok(charge) => charge,
+        Err(err) => {
+            if let Err(cancel_err) =
+                db::bookings::cancel_booking_by_system(pool, record.id, "payment provider error")
+                    .await
+            {
+                tracing::error!(
+                    code = %record.code,
+                    error = ?cancel_err,
+                    "Failed to cancel booking after payment provider error"
+                );
+            } else {
+                tracing::warn!(
+                    code = %record.code,
+                    "Cancelled booking after payment provider error"
+                );
+            }
+            return Err(err);
+        }
+    };
+
+    let payment = match db::payments::insert_pending_payment(
+        pool,
+        NewPaymentParams {
+            booking_id: record.id,
+            midtrans_order_id: &charge.order_id,
+            midtrans_transaction_id: &charge.transaction_id,
+            gross_amount: record.total_amount,
+            qr_string: charge.qr_string.as_deref(),
+            qr_url: charge.qr_url.as_deref(),
+            expires_at: record.expires_at,
+        },
+    )
+    .await
+    {
+        Ok(payment) => payment,
+        Err(err) => {
+            if let Err(cancel_err) =
+                db::bookings::cancel_booking_by_system(pool, record.id, "payment provider error")
+                    .await
+            {
+                tracing::error!(
+                    code = %record.code,
+                    error = ?cancel_err,
+                    "Failed to cancel booking after payment insert failure"
+                );
+            }
+            return Err(err.into());
+        }
+    };
+
     tracing::info!(
         code = %record.code,
         start_at = %record.start_at,
         duration_hours = record.duration_hours,
-        "Created pending_payment booking"
+        "Created pending_payment booking and QRIS payment"
     );
 
     Ok(PublicBookingResponse {
         booking: record.into(),
-        payment: None,
+        payment: Some(payment.into()),
     })
 }
 

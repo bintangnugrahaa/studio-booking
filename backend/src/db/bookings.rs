@@ -138,3 +138,29 @@ pub async fn find_public_by_code<'e, E: PgExecutor<'e>>(
     .fetch_optional(executor)
     .await
 }
+
+/// Cancel a `pending_payment` booking internally (e.g. when payment provider charge fails).
+pub async fn cancel_booking_by_system<'e, E: PgExecutor<'e>>(
+    executor: E,
+    booking_id: uuid::Uuid,
+    reason: &str,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query!(
+        r#"
+        UPDATE bookings
+        SET
+            status = 'cancelled',
+            cancelled_at = now(),
+            cancel_reason = $2,
+            updated_at = now()
+        WHERE id = $1
+          AND status = 'pending_payment'
+        "#,
+        booking_id,
+        reason,
+    )
+    .execute(executor)
+    .await?;
+
+    Ok(result.rows_affected())
+}

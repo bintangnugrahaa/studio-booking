@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE bookings\n        SET\n            status = 'cancelled',\n            cancelled_at = now(),\n            cancel_reason = $2,\n            updated_at = now()\n        WHERE id = $1\n          AND status = 'pending_payment'\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "967361ab972bacb46666b3bd98323f2e1cbcf47436ac3663bbba1ab2a4ba1e93"
+}

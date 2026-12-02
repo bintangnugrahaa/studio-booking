@@ -1,6 +1,7 @@
 mod config;
 mod db;
 mod error;
+mod integrations;
 mod models;
 mod routes;
 mod services;

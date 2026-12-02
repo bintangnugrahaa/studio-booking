@@ -52,7 +52,10 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
 #[cfg(test)]
 mod tests {
     use std::net::SocketAddr;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use axum::extract::State as AxumState;
     use chrono::{Duration, NaiveDate, Utc};
     use serde_json::{Value, json};
     use sqlx::PgPool;
@@ -62,6 +65,7 @@ mod tests {
 
     use super::*;
     use crate::config::Config;
+    use crate::integrations::midtrans::MidtransClient;
     use crate::util::time;
 
     fn test_config() -> Config {
@@ -72,7 +76,7 @@ mod tests {
             public_base_url: "http://localhost:5173".to_string(),
             admin_token: "test-admin-token".to_string(),
             database_url: "postgres://studio:studio@localhost:5432/studio_booking".to_string(),
-            midtrans_server_key: String::new(),
+            midtrans_server_key: "SB-Mid-server-mock-key".to_string(),
             midtrans_is_production: false,
             fonnte_token: String::new(),
             resend_api_key: String::new(),
@@ -80,9 +84,116 @@ mod tests {
         }
     }
 
+    async fn spawn_mock_midtrans_ok() -> (String, Arc<AtomicUsize>, JoinHandle<()>) {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_state = Arc::clone(&calls);
+
+        let app = Router::new()
+            .route(
+                "/v2/charge",
+                post(
+                    |AxumState(counter): AxumState<Arc<AtomicUsize>>,
+                     axum::Json(body): axum::Json<Value>| async move {
+                        counter.fetch_add(1, Ordering::SeqCst);
+                        let order_id = body["transaction_details"]["order_id"]
+                            .as_str()
+                            .unwrap_or("BK-UNKNOWN")
+                            .to_string();
+                        let tx_id = format!("mid-tx-{order_id}");
+                        (
+                            StatusCode::CREATED,
+                            axum::Json(json!({
+                                "status_code": "201",
+                                "status_message": "QRIS transaction is created",
+                                "transaction_id": tx_id,
+                                "order_id": order_id,
+                                "gross_amount": "200000.00",
+                                "payment_type": "qris",
+                                "transaction_status": "pending",
+                                "qr_string": "000201010212...",
+                                "actions": [
+                                    {
+                                        "name": "generate-qr-code",
+                                        "method": "GET",
+                                        "url": "https://api.sandbox.midtrans.com/v2/qris/test/qr-code"
+                                    }
+                                ],
+                                "acquirer": "gopay"
+                            })),
+                        )
+                    },
+                ),
+            )
+            .with_state(calls_state);
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock midtrans");
+        let addr = listener.local_addr().expect("mock midtrans addr");
+        let handle = tokio::spawn(async move {
+            axum::serve(listener, app)
+                .await
+                .expect("mock midtrans should run");
+        });
+
+        (format!("http://{addr}"), calls, handle)
+    }
+
+    async fn spawn_mock_midtrans_failure(
+        status: StatusCode,
+        body: Value,
+    ) -> (String, JoinHandle<()>) {
+        let app = Router::new().route(
+            "/v2/charge",
+            post(move || {
+                let body = body.clone();
+                async move { (status, axum::Json(body)) }
+            }),
+        );
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock midtrans failure");
+        let addr = listener.local_addr().expect("mock addr");
+        let handle = tokio::spawn(async move {
+            axum::serve(listener, app)
+                .await
+                .expect("mock midtrans failure should run");
+        });
+
+        (format!("http://{addr}"), handle)
+    }
+
     async fn spawn_test_server(pool: PgPool) -> (SocketAddr, JoinHandle<()>) {
         let state = AppState::new(pool, test_config()).expect("state should construct");
         let app = router(state).expect("router should build");
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral port");
+        let addr = listener.local_addr().expect("local addr");
+
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app)
+                .await
+                .expect("test server should run");
+        });
+
+        (addr, server)
+    }
+
+    async fn spawn_test_server_with_midtrans(
+        pool: PgPool,
+        midtrans_base_url: &str,
+    ) -> (SocketAddr, JoinHandle<()>) {
+        let config = test_config();
+        let state = AppState::new(pool, config.clone()).expect("state should construct");
+        let midtrans = MidtransClient::with_base_url(
+            state.http.clone(),
+            midtrans_base_url,
+            config.midtrans_server_key,
+        );
+        let app = router(state.with_midtrans(midtrans)).expect("router should build");
 
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -339,7 +450,8 @@ mod tests {
     async fn create_and_get_booking_end_to_end_contract_and_privacy(pool: PgPool) {
         let target_date = time::today_wib(Utc::now()) + Duration::days(2);
         let date_str = target_date.format("%Y-%m-%d").to_string();
-        let (addr, server) = spawn_test_server(pool.clone()).await;
+        let (midtrans_url, midtrans_calls, midtrans_handle) = spawn_mock_midtrans_ok().await;
+        let (addr, server) = spawn_test_server_with_midtrans(pool.clone(), &midtrans_url).await;
         let client = reqwest::Client::new();
 
         let create_resp = client
@@ -357,6 +469,7 @@ mod tests {
             .expect("create booking request should succeed");
 
         assert_eq!(create_resp.status(), StatusCode::CREATED);
+        assert_eq!(midtrans_calls.load(Ordering::SeqCst), 1);
         let create_body: Value = create_resp.json().await.expect("valid json");
 
         let code = create_body["booking"]["code"]
@@ -381,8 +494,19 @@ mod tests {
         assert_eq!(create_body["booking"]["total_amount"], 200_000);
         assert_eq!(create_body["booking"]["customer_name"], "Budi Santoso");
         assert!(create_body["booking"]["expires_at"].is_string());
-        assert!(create_body.get("payment").is_some());
-        assert!(create_body["payment"].is_null());
+
+        assert_eq!(create_body["payment"]["status"], "pending");
+        assert_eq!(create_body["payment"]["gross_amount"], 200_000);
+        assert_eq!(
+            create_body["payment"]["qr_url"],
+            "https://api.sandbox.midtrans.com/v2/qris/test/qr-code"
+        );
+        assert_eq!(create_body["payment"]["qr_string"], "000201010212...");
+        assert_eq!(
+            create_body["payment"]["expires_at"],
+            create_body["booking"]["expires_at"]
+        );
+        assert!(create_body["payment"]["paid_at"].is_null());
 
         let booking_obj = create_body["booking"]
             .as_object()
@@ -391,7 +515,7 @@ mod tests {
             assert!(!booking_obj.contains_key(hidden_key));
         }
 
-        // Verify normalized phone, notes, and 15-minute expiry stored in PostgreSQL.
+        // Verify normalized phone, notes, 15-minute expiry, and pending payment row in PostgreSQL.
         let stored = sqlx::query!(
             r#"
             SELECT id, customer_phone, customer_email, notes, created_at, expires_at
@@ -408,47 +532,39 @@ mod tests {
         assert_eq!(stored.notes.as_deref(), Some("Bawa 3 orang"));
         assert_eq!(stored.expires_at - stored.created_at, Duration::minutes(15));
 
-        // GET /api/bookings/{code} while payment is null
-        let get_resp = client
-            .get(format!("http://{addr}/api/bookings/{code}"))
-            .send()
-            .await
-            .expect("get booking request should succeed");
-        assert_eq!(get_resp.status(), StatusCode::OK);
-        let get_body: Value = get_resp.json().await.expect("valid json");
-        assert_eq!(get_body["booking"], create_body["booking"]);
-        assert!(get_body["payment"].is_null());
-
-        // When a pending payment exists, qr_url & qr_string are returned.
-        sqlx::query!(
+        let stored_payment = sqlx::query!(
             r#"
-            INSERT INTO payments (
-                booking_id,
+            SELECT
                 midtrans_order_id,
+                midtrans_transaction_id,
                 gross_amount,
-                status,
+                status::text AS "status!",
                 qr_string,
                 qr_url,
                 expires_at
-            )
-            VALUES (
-                $1,
-                $2,
-                200000,
-                'pending',
-                '000201010212...',
-                'https://api.sandbox.midtrans.com/v2/qris/test/qr-code',
-                $3
-            )
+            FROM payments
+            WHERE booking_id = $1
             "#,
             stored.id,
-            format!("BK-{code}"),
-            stored.expires_at,
         )
-        .execute(&pool)
+        .fetch_one(&pool)
         .await
-        .expect("pending payment insert");
+        .expect("stored payment should exist");
+        assert_eq!(stored_payment.midtrans_order_id, format!("BK-{code}"));
+        assert_eq!(
+            stored_payment.midtrans_transaction_id.as_deref(),
+            Some(format!("mid-tx-BK-{code}").as_str())
+        );
+        assert_eq!(stored_payment.gross_amount, 200_000);
+        assert_eq!(stored_payment.status, "pending");
+        assert_eq!(stored_payment.qr_string.as_deref(), Some("000201010212..."));
+        assert_eq!(
+            stored_payment.qr_url.as_deref(),
+            Some("https://api.sandbox.midtrans.com/v2/qris/test/qr-code")
+        );
+        assert_eq!(stored_payment.expires_at, stored.expires_at);
 
+        // GET /api/bookings/{code} while payment is pending includes qr_url & qr_string.
         let pending_resp = client
             .get(format!("http://{addr}/api/bookings/{code}"))
             .send()
@@ -456,14 +572,7 @@ mod tests {
             .expect("get booking should succeed");
         assert_eq!(pending_resp.status(), StatusCode::OK);
         let pending_body: Value = pending_resp.json().await.expect("valid json");
-        assert_eq!(pending_body["payment"]["status"], "pending");
-        assert_eq!(pending_body["payment"]["gross_amount"], 200_000);
-        assert_eq!(
-            pending_body["payment"]["qr_url"],
-            "https://api.sandbox.midtrans.com/v2/qris/test/qr-code"
-        );
-        assert_eq!(pending_body["payment"]["qr_string"], "000201010212...");
-        assert!(pending_body["payment"]["paid_at"].is_null());
+        assert_eq!(pending_body, create_body);
 
         // Once settled, qr_url & qr_string become null and paid_at is populated in WIB.
         let paid_at = time::wib_date_hour_to_utc(target_date, 8).expect("valid utc");
@@ -507,6 +616,33 @@ mod tests {
             format!("{date_str}T08:00:00+07:00")
         );
 
+        // Expired/cancelled/denied payment status also masks qr_url & qr_string to null.
+        for non_pending in ["expire", "cancel", "deny"] {
+            sqlx::query!(
+                r#"
+                UPDATE payments
+                SET status = $2::text::payment_status, updated_at = now()
+                WHERE booking_id = $1
+                "#,
+                stored.id,
+                non_pending,
+            )
+            .execute(&pool)
+            .await
+            .expect("non-pending payment update");
+
+            let resp = client
+                .get(format!("http://{addr}/api/bookings/{code}"))
+                .send()
+                .await
+                .expect("get non-pending booking");
+            assert_eq!(resp.status(), StatusCode::OK);
+            let body: Value = resp.json().await.expect("valid json");
+            assert_eq!(body["payment"]["status"], non_pending);
+            assert!(body["payment"]["qr_url"].is_null());
+            assert!(body["payment"]["qr_string"].is_null());
+        }
+
         // Unknown booking code -> 404 NOT_FOUND
         let missing = client
             .get(format!("http://{addr}/api/bookings/UNKNOWN999"))
@@ -518,6 +654,100 @@ mod tests {
         assert_eq!(missing_body["error"]["code"], "NOT_FOUND");
 
         server.abort();
+        midtrans_handle.abort();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn create_booking_cancels_booking_and_frees_slot_when_midtrans_fails(pool: PgPool) {
+        let target_date = time::today_wib(Utc::now()) + Duration::days(2);
+        let date_str = target_date.format("%Y-%m-%d").to_string();
+
+        let (fail_url, fail_handle) = spawn_mock_midtrans_failure(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({
+                "status_code": "500",
+                "status_message": "Internal gateway timeout to 10.20.30.40"
+            }),
+        )
+        .await;
+        let (addr_fail, server_fail) =
+            spawn_test_server_with_midtrans(pool.clone(), &fail_url).await;
+        let client = reqwest::Client::new();
+
+        let resp = client
+            .post(format!("http://{addr_fail}/api/bookings"))
+            .json(&json!({
+                "start_at": format!("{date_str}T11:00:00+07:00"),
+                "duration_hours": 2,
+                "customer_name": "Budi Santoso",
+                "customer_phone": "081234567890",
+                "customer_email": "budi@example.com"
+            }))
+            .send()
+            .await
+            .expect("booking request should complete");
+
+        assert_eq!(resp.status(), StatusCode::BAD_GATEWAY);
+        let err_body: Value = resp.json().await.expect("valid json");
+        assert_eq!(err_body["error"]["code"], "PAYMENT_PROVIDER_ERROR");
+        let msg = err_body["error"]["message"].as_str().expect("message");
+        assert!(!msg.contains("10.20.30.40"));
+        assert!(!msg.contains("gateway timeout"));
+        assert!(!msg.contains("500"));
+
+        let cancelled_booking = sqlx::query!(
+            r#"
+            SELECT id, status::text AS "status!", cancelled_at, cancel_reason
+            FROM bookings
+            ORDER BY created_at DESC
+            LIMIT 1
+            "#,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("cancelled booking row should exist");
+        assert_eq!(cancelled_booking.status, "cancelled");
+        assert!(cancelled_booking.cancelled_at.is_some());
+        assert_eq!(
+            cancelled_booking.cancel_reason.as_deref(),
+            Some("payment provider error")
+        );
+
+        let payment_count = sqlx::query_scalar!(
+            r#"
+            SELECT COUNT(*) AS "count!"
+            FROM payments
+            WHERE booking_id = $1
+            "#,
+            cancelled_booking.id,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("payment count query");
+        assert_eq!(payment_count, 0);
+
+        server_fail.abort();
+        fail_handle.abort();
+
+        // Slot must be open again after the cancelled booking.
+        let (ok_url, _, ok_handle) = spawn_mock_midtrans_ok().await;
+        let (addr_ok, server_ok) = spawn_test_server_with_midtrans(pool.clone(), &ok_url).await;
+        let retry_resp = client
+            .post(format!("http://{addr_ok}/api/bookings"))
+            .json(&json!({
+                "start_at": format!("{date_str}T11:00:00+07:00"),
+                "duration_hours": 2,
+                "customer_name": "Siti Aminah",
+                "customer_phone": "081298765432",
+                "customer_email": "siti@example.com"
+            }))
+            .send()
+            .await
+            .expect("retry booking should complete");
+        assert_eq!(retry_resp.status(), StatusCode::CREATED);
+
+        server_ok.abort();
+        ok_handle.abort();
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -539,7 +769,8 @@ mod tests {
         .await
         .expect("blocked slot should insert");
 
-        let (addr, server) = spawn_test_server(pool).await;
+        let (midtrans_url, _, midtrans_handle) = spawn_mock_midtrans_ok().await;
+        let (addr, server) = spawn_test_server_with_midtrans(pool, &midtrans_url).await;
         let client = reqwest::Client::new();
 
         // Malformed JSON -> 400 VALIDATION_ERROR
@@ -629,6 +860,7 @@ mod tests {
         assert_eq!(adjacent.status(), StatusCode::CREATED);
 
         server.abort();
+        midtrans_handle.abort();
     }
 
     #[sqlx::test(migrations = "./migrations")]
@@ -638,7 +870,8 @@ mod tests {
 
         let target_date = time::today_wib(Utc::now()) + Duration::days(3);
         let date_str = target_date.format("%Y-%m-%d").to_string();
-        let (addr, server) = spawn_test_server(pool.clone()).await;
+        let (midtrans_url, midtrans_calls, midtrans_handle) = spawn_mock_midtrans_ok().await;
+        let (addr, server) = spawn_test_server_with_midtrans(pool.clone(), &midtrans_url).await;
         let client = reqwest::Client::new();
 
         // Scenario 1: Exact same slot fired simultaneously by two clients.
@@ -769,7 +1002,9 @@ mod tests {
         .await
         .expect("count query should succeed");
         assert_eq!(partial_stored, 1);
+        assert_eq!(midtrans_calls.load(Ordering::SeqCst), 2);
 
         server.abort();
+        midtrans_handle.abort();
     }
 }

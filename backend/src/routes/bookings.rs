@@ -19,7 +19,8 @@ pub async fn create_booking(
         details: None,
     })?;
 
-    let response = services::booking::create_booking(&state.pool, req, Utc::now()).await?;
+    let response =
+        services::booking::create_booking(&state.pool, &state.midtrans, req, Utc::now()).await?;
     Ok((StatusCode::CREATED, Json(response)))
 }
 
