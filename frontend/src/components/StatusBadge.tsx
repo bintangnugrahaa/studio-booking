@@ -13,22 +13,22 @@ interface StatusBadgeConfig {
 const STATUS_BADGE_MAP: Record<BookingStatus, StatusBadgeConfig> = {
   pending_payment: {
     label: 'Menunggu pembayaran',
-    className: 'bg-warning/10 text-warning',
+    className: 'border-amber-300/70 bg-amber-50 text-amber-800',
     icon: Clock,
   },
   confirmed: {
     label: 'Terkonfirmasi',
-    className: 'bg-success/10 text-success',
+    className: 'border-lime bg-lime text-carbon',
     icon: CheckCircle2,
   },
   expired: {
     label: 'Kedaluwarsa',
-    className: 'bg-muted text-muted-foreground',
+    className: 'border-border bg-secondary text-muted-foreground',
     icon: TimerOff,
   },
   cancelled: {
     label: 'Dibatalkan',
-    className: 'bg-destructive/10 text-destructive',
+    className: 'border-destructive/25 bg-destructive/10 text-destructive',
     icon: XCircle,
   },
 }
@@ -46,12 +46,12 @@ export default function StatusBadge({ status, className }: StatusBadgeProps) {
     <Badge
       variant="outline"
       className={cn(
-        'h-auto gap-1.5 rounded-full border-transparent px-2.5 py-1 text-xs font-medium',
+        'h-auto gap-1.5 rounded-full px-3 py-1 font-mono text-[11px] font-medium uppercase tracking-[0.06em] whitespace-nowrap',
         config.className,
         className,
       )}
     >
-      <Icon className="size-3.5" aria-hidden="true" />
+      <Icon className="size-3.5 shrink-0" aria-hidden="true" />
       <span>{config.label}</span>
     </Badge>
   )

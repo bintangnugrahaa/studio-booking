@@ -1,4 +1,4 @@
-import { Link, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import {
   AlertCircle,
   CheckCircle2,
@@ -6,20 +6,17 @@ import {
   TimerOff,
   XCircle,
 } from 'lucide-react'
+import CopyButton from '@/components/CopyButton'
+import LimePillButton from '@/components/LimePillButton'
 import PaymentQr from '@/components/PaymentQr'
 import StatusBadge from '@/components/StatusBadge'
+import StepProgress from '@/components/StepProgress'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-} from '@/components/ui/card'
-import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { isApiError } from '@/api/client'
 import { useBooking } from '@/hooks/useBooking'
+import { useStudio } from '@/hooks/useStudio'
 import {
   formatDateTimeWib,
   formatDateWib,
@@ -38,31 +35,17 @@ const STATUS_HEADING: Record<BookingStatus, string> = {
 
 function BookingStatusSkeleton() {
   return (
-    <Card
-      className="rounded-lg shadow-sm"
+    <div
+      className="mx-auto max-w-5xl space-y-6 px-2 py-4 sm:px-4"
       aria-busy="true"
       aria-label="Memuat status booking"
     >
-      <CardHeader className="space-y-3 p-4 md:p-6">
-        <div className="flex items-center justify-between gap-2">
-          <Skeleton className="h-6 w-40 rounded-full" />
-          <Skeleton className="h-4 w-28" />
-        </div>
-        <Skeleton className="h-8 w-56" />
-      </CardHeader>
-      <CardContent className="space-y-6 p-4 pt-0 md:p-6 md:pt-0">
-        <div className="space-y-2 text-center">
-          <Skeleton className="mx-auto h-4 w-28" />
-          <Skeleton className="mx-auto h-9 w-40" />
-        </div>
-        <Skeleton className="mx-auto aspect-square w-full max-w-70 rounded-lg" />
-        <div className="space-y-3">
-          <Skeleton className="h-4 w-full" />
-          <Skeleton className="h-4 w-4/5" />
-          <Skeleton className="h-4 w-3/5" />
-        </div>
-      </CardContent>
-    </Card>
+      <Skeleton className="h-10 w-80 max-w-full rounded-full" />
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.15fr_0.85fr]">
+        <Skeleton className="h-[460px] w-full rounded-[24px]" />
+        <Skeleton className="h-80 w-full rounded-[24px]" />
+      </div>
+    </div>
   )
 }
 
@@ -70,18 +53,26 @@ interface SummaryRowProps {
   label: string
   value: string
   tabular?: boolean
+  mono?: boolean
 }
 
-function SummaryRow({ label, value, tabular = false }: SummaryRowProps) {
+function SummaryRow({
+  label,
+  value,
+  tabular = false,
+  mono = false,
+}: SummaryRowProps) {
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
-      <span className="text-muted-foreground">{label}</span>
+      <span className="text-white/65">{label}</span>
       <span
-        className={
-          tabular
-            ? 'min-w-0 max-w-full break-words font-medium text-foreground tabular-nums'
-            : 'min-w-0 max-w-full break-words font-medium text-foreground'
-        }
+        className={[
+          'min-w-0 max-w-full break-words text-right font-medium text-white',
+          tabular ? 'tabular-nums' : '',
+          mono ? 'font-mono text-lime tracking-wider' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
       >
         {value}
       </span>
@@ -89,27 +80,48 @@ function SummaryRow({ label, value, tabular = false }: SummaryRowProps) {
   )
 }
 
-interface BookingSummaryProps {
+interface BookingSummaryCardProps {
   booking: PublicBooking
   payment: PublicPayment | null
+  studioName?: string
 }
 
-function BookingSummary({ booking, payment }: BookingSummaryProps) {
+function BookingSummaryCard({
+  booking,
+  payment,
+  studioName,
+}: BookingSummaryCardProps) {
   return (
-    <div className="space-y-3">
-      <h2 className="text-lg font-semibold text-foreground">Detail booking</h2>
-      <div className="space-y-2.5 rounded-lg bg-secondary p-4">
-        <SummaryRow label="Kode booking" value={booking.code} tabular />
+    <aside className="rounded-[24px] bg-carbon p-6 text-white shadow-lg lg:sticky lg:top-6">
+      <div className="flex items-start justify-between gap-2">
+        <div className="space-y-1">
+          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-lime">
+            Detail Booking
+          </p>
+          {studioName ? (
+            <h2 className="text-xl font-medium tracking-[-0.02em]">
+              {studioName}
+            </h2>
+          ) : null}
+        </div>
+        <CopyButton
+          value={booking.code}
+          label={booking.code}
+          successMessage={`Kode booking ${booking.code} disalin.`}
+          ariaLabel={`Salin kode booking ${booking.code}`}
+          variant="ghost"
+          size="xs"
+          className="border border-white/20 bg-white/10 font-mono tracking-wider text-white hover:bg-white/20 hover:text-white"
+        />
+      </div>
+
+      <div className="my-5 space-y-3 border-y border-white/15 py-4">
+        <SummaryRow label="Kode booking" value={booking.code} mono />
         <SummaryRow label="Nama pemesan" value={booking.customerName} />
         <SummaryRow label="Tanggal" value={formatDateWib(booking.startAt)} />
         <SummaryRow
           label="Jam & durasi"
           value={`${formatTimeRangeWib(booking.startAt, booking.endAt)} (${booking.durationHours} jam)`}
-          tabular
-        />
-        <SummaryRow
-          label="Total bayar"
-          value={formatRupiah(booking.totalAmount)}
           tabular
         />
         {booking.status === 'confirmed' && payment?.paidAt ? (
@@ -120,13 +132,33 @@ function BookingSummary({ booking, payment }: BookingSummaryProps) {
           />
         ) : null}
       </div>
-    </div>
+
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-sm text-white/75">Total bayar</span>
+        <span className="font-mono text-2xl font-semibold text-lime tabular-nums">
+          {formatRupiah(booking.totalAmount)}
+        </span>
+      </div>
+
+      {booking.status === 'expired' || booking.status === 'cancelled' ? (
+        <LimePillButton to="/" size="md" className="mt-6 w-full justify-between">
+          Buat Booking Baru
+        </LimePillButton>
+      ) : null}
+
+      {booking.status === 'confirmed' ? (
+        <LimePillButton to="/" size="md" className="mt-6 w-full justify-between">
+          Pesan Jadwal Lain
+        </LimePillButton>
+      ) : null}
+    </aside>
   )
 }
 
 export default function BookingStatusPage() {
   const { code } = useParams<{ code: string }>()
   const bookingQuery = useBooking(code)
+  const studioQuery = useStudio()
 
   if (!code?.trim()) {
     return <NotFoundPage />
@@ -142,117 +174,131 @@ export default function BookingStatusPage() {
     }
 
     return (
-      <Alert variant="destructive">
-        <AlertCircle aria-hidden="true" />
-        <AlertTitle>Gagal memuat status booking</AlertTitle>
-        <AlertDescription className="space-y-3">
-          <p>Terjadi kesalahan. Coba lagi sebentar lagi.</p>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={bookingQuery.isFetching}
-            onClick={() => void bookingQuery.refetch()}
-            className="h-11 rounded-md"
-          >
-            {bookingQuery.isFetching ? (
-              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            ) : null}
-            <span>Coba lagi</span>
-          </Button>
-        </AlertDescription>
-      </Alert>
+      <div className="mx-auto max-w-xl px-2 py-6">
+        <Alert variant="destructive" className="rounded-2xl">
+          <AlertCircle aria-hidden="true" />
+          <AlertTitle>Gagal memuat status booking</AlertTitle>
+          <AlertDescription className="space-y-3">
+            <p>Terjadi kesalahan. Coba lagi sebentar lagi.</p>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={bookingQuery.isFetching}
+              onClick={() => void bookingQuery.refetch()}
+              className="h-11 rounded-full"
+            >
+              {bookingQuery.isFetching ? (
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              ) : null}
+              <span>Coba lagi</span>
+            </Button>
+          </AlertDescription>
+        </Alert>
+      </div>
     )
   }
 
   const { booking, payment } = bookingQuery.data
 
   return (
-    <Card className="rounded-lg shadow-sm">
-      <CardHeader className="space-y-3 p-4 md:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <StatusBadge status={booking.status} />
-          <span className="text-xs font-medium text-muted-foreground tabular-nums">
-            Kode: {booking.code}
-          </span>
-        </div>
-        <h1
-          data-slot="card-title"
-          className="text-2xl font-semibold tracking-tight md:text-3xl"
-        >
-          {STATUS_HEADING[booking.status]}
-        </h1>
-        {booking.status === 'pending_payment' ? (
-          <CardDescription className="text-sm text-muted-foreground">
-            Selesaikan pembayaran sebelum batas waktu berakhir agar jadwalmu
-            terkonfirmasi.
-          </CardDescription>
-        ) : null}
-      </CardHeader>
+    <div className="mx-auto max-w-5xl space-y-6 px-2 py-4 sm:px-4">
+      <StepProgress
+        activeStep={3}
+        isStepThreeComplete={booking.status === 'confirmed'}
+      />
 
-      <CardContent className="space-y-6 p-4 pt-0 md:p-6 md:pt-0">
-        {booking.status === 'pending_payment' ? (
-          <PaymentQr
-            booking={booking}
-            payment={payment}
-            isRefreshing={bookingQuery.isFetching}
-            onRefresh={() => void bookingQuery.refetch()}
-          />
-        ) : null}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.15fr_0.85fr] lg:items-start">
+        <section className="rounded-[24px] border border-border bg-secondary/55 p-5 sm:p-7">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <StatusBadge status={booking.status} />
+              <span className="rounded-full bg-white px-3 py-1 font-mono text-xs font-medium tracking-wider text-muted-foreground">
+                #{booking.code}
+              </span>
+            </div>
 
-        {booking.status === 'confirmed' ? (
-          <div className="flex flex-col items-center gap-3 rounded-lg bg-success/10 p-4 text-center md:p-6">
-            <CheckCircle2
-              className="size-12 text-success"
-              aria-hidden="true"
-            />
-            <p className="text-sm font-medium text-foreground md:text-base">
-              Pembayaran berhasil! Detail booking dikirim ke WhatsApp dan email
-              kamu.
-            </p>
+            <h1 className="text-2xl font-medium tracking-[-0.03em] text-foreground sm:text-3xl">
+              {STATUS_HEADING[booking.status]}
+            </h1>
+
+            {booking.status === 'pending_payment' ? (
+              <p className="text-sm text-muted-foreground">
+                Selesaikan pembayaran sebelum batas waktu berakhir agar jadwalmu
+                langsung terkonfirmasi.
+              </p>
+            ) : null}
           </div>
-        ) : null}
 
-        {booking.status === 'expired' ? (
-          <div className="flex flex-col items-center gap-3 rounded-lg bg-muted p-4 text-center md:p-6">
-            <TimerOff
-              className="size-10 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <p className="text-sm font-medium text-foreground md:text-base">
-              Waktu pembayaran habis. Silakan buat booking baru.
-            </p>
+          <div className="mt-6">
+            {booking.status === 'pending_payment' ? (
+              <PaymentQr
+                booking={booking}
+                payment={payment}
+                expiryMinutes={studioQuery.data?.paymentExpiryMinutes}
+                isRefreshing={bookingQuery.isFetching}
+                onRefresh={() => void bookingQuery.refetch()}
+              />
+            ) : null}
+
+            {booking.status === 'confirmed' ? (
+              <div className="space-y-4">
+                <div className="rounded-[20px] bg-lime p-5 text-carbon sm:p-6">
+                  <div className="flex items-start gap-3">
+                    <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-carbon text-lime">
+                      <CheckCircle2 className="size-5" aria-hidden="true" />
+                    </span>
+                    <div className="space-y-1">
+                      <p className="text-base font-semibold">
+                        Pembayaran berhasil! Detail booking dikirim ke WhatsApp
+                        dan email kamu.
+                      </p>
+                      <p className="text-sm text-carbon/80">
+                        Pengingat otomatis akan dikirim H-1 (24 jam) dan 2 jam
+                        sebelum jadwal sesi dimulai.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {booking.status === 'expired' ? (
+              <div className="flex flex-col items-start gap-3 rounded-[20px] bg-white p-5 sm:p-6">
+                <span className="flex size-10 items-center justify-center rounded-full bg-secondary text-muted-foreground">
+                  <TimerOff className="size-5" aria-hidden="true" />
+                </span>
+                <div className="space-y-1">
+                  <p className="text-base font-medium text-foreground">
+                    Waktu pembayaran habis. Silakan buat booking baru.
+                  </p>
+                  <p className="text-sm text-muted-foreground">
+                    Slot yang tidak dibayar dalam batas waktu otomatis terbuka
+                    kembali.
+                  </p>
+                </div>
+              </div>
+            ) : null}
+
+            {booking.status === 'cancelled' ? (
+              <div className="flex flex-col items-start gap-3 rounded-[20px] border border-destructive/20 bg-destructive/8 p-5 sm:p-6">
+                <span className="flex size-10 items-center justify-center rounded-full bg-destructive text-white">
+                  <XCircle className="size-5" aria-hidden="true" />
+                </span>
+                <p className="text-base font-medium text-foreground">
+                  Booking ini telah dibatalkan. Silakan buat booking baru jika
+                  masih memerlukan jadwal.
+                </p>
+              </div>
+            ) : null}
           </div>
-        ) : null}
+        </section>
 
-        {booking.status === 'cancelled' ? (
-          <div className="flex flex-col items-center gap-3 rounded-lg bg-destructive/10 p-4 text-center md:p-6">
-            <XCircle
-              className="size-10 text-destructive"
-              aria-hidden="true"
-            />
-            <p className="text-sm font-medium text-foreground md:text-base">
-              Booking ini telah dibatalkan. Silakan buat booking baru jika masih
-              memerlukan jadwal.
-            </p>
-          </div>
-        ) : null}
-
-        <Separator />
-
-        <BookingSummary booking={booking} payment={payment} />
-
-        {booking.status === 'expired' || booking.status === 'cancelled' ? (
-          <Button asChild className="h-11 w-full rounded-md">
-            <Link to="/">Buat booking baru</Link>
-          </Button>
-        ) : null}
-
-        {booking.status === 'confirmed' ? (
-          <Button asChild variant="outline" className="h-11 w-full rounded-md">
-            <Link to="/">Kembali ke Beranda</Link>
-          </Button>
-        ) : null}
-      </CardContent>
-    </Card>
+        <BookingSummaryCard
+          booking={booking}
+          payment={payment}
+          studioName={studioQuery.data?.name}
+        />
+      </div>
+    </div>
   )
 }

@@ -1,8 +1,6 @@
 import { Clock } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
-import { Separator } from '@/components/ui/separator'
 import {
   formatDateSummaryWib,
   formatRupiah,
@@ -30,7 +28,8 @@ export default function SlotGrid({
   selectedStartAt,
   onSelectStartAt,
 }: SlotGridProps) {
-  const hasAnyAvailableSlot = slots.some((slot) => slot.available)
+  const availableCount = slots.filter((slot) => slot.available).length
+  const hasAnyAvailableSlot = availableCount > 0
   const hasStartableSlot = hasAnyStartableSlot(slots, durationHours)
   const selectedRange = getSelectedSlotRange(
     slots,
@@ -40,27 +39,35 @@ export default function SlotGrid({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <Label>Pilih jam mulai (WIB)</Label>
-        {durationHours > 1 && hasAnyAvailableSlot ? (
-          <span className="text-xs text-muted-foreground">
-            {durationHours} jam berurutan
-          </span>
-        ) : null}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-sm font-semibold tracking-tight text-foreground sm:text-base">
+            Pilih jam mulai (WIB)
+          </h3>
+          {durationHours > 1 && hasAnyAvailableSlot ? (
+            <span className="rounded-full bg-lime px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.08em] text-carbon">
+              {durationHours} jam berurutan
+            </span>
+          ) : null}
+        </div>
+
+        <span className="font-mono text-xs text-muted-foreground tabular-nums">
+          {availableCount}/{slots.length} tersedia
+        </span>
       </div>
 
       {!hasAnyAvailableSlot ? (
-        <Alert>
+        <Alert className="rounded-2xl border-border bg-white">
           <Clock aria-hidden="true" />
           <AlertDescription>
-            Tidak ada jam tersedia di tanggal ini.
+            Tidak ada jam tersedia di tanggal ini. Silakan pilih tanggal lain.
           </AlertDescription>
         </Alert>
       ) : (
         <>
           {!hasStartableSlot ? (
-            <Alert>
-              <Clock aria-hidden="true" />
+            <Alert className="rounded-2xl border-amber-300 bg-amber-50 text-foreground">
+              <Clock className="text-amber-700" aria-hidden="true" />
               <AlertDescription>
                 Tidak ada {durationHours} jam berurutan tersedia di tanggal ini.
                 Coba kurangi durasi atau pilih tanggal lain.
@@ -75,10 +82,13 @@ export default function SlotGrid({
           >
             {slots.map((slot, index) => {
               const startTime = formatTimeWib(slot.startAt)
+              const endTime = formatTimeWib(slot.endAt)
               const isSelected =
                 selectedRange !== null &&
                 index >= selectedRange.startIndex &&
                 index <= selectedRange.endIndex
+              const isRangeStart =
+                selectedRange !== null && index === selectedRange.startIndex
               const isStartable = canStartSlotAt(slots, index, durationHours)
 
               if (isSelected) {
@@ -94,9 +104,20 @@ export default function SlotGrid({
                         onSelectStartAt(slot.startAt)
                       }
                     }}
-                    className="h-11 rounded-md bg-primary text-primary-foreground tabular-nums hover:bg-primary/90"
+                    className="relative h-12 flex-col gap-0.5 rounded-xl border border-carbon bg-carbon px-2 text-white tabular-nums hover:bg-carbon/90 sm:h-14"
                   >
-                    {startTime}
+                    {isRangeStart ? (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-1.5 right-1.5 size-2 rounded-full bg-lime"
+                      />
+                    ) : null}
+                    <span className="font-mono text-sm font-semibold text-lime">
+                      {startTime}
+                    </span>
+                    <span className="hidden font-mono text-[10px] text-white/75 sm:block">
+                      s/d {endTime}
+                    </span>
                   </Button>
                 )
               }
@@ -109,9 +130,12 @@ export default function SlotGrid({
                     variant="outline"
                     disabled
                     aria-label={`Jam ${startTime} WIB tidak tersedia`}
-                    className="h-11 rounded-md border-transparent bg-muted text-muted-foreground line-through tabular-nums"
+                    className="h-12 flex-col gap-0.5 rounded-xl border-transparent bg-muted px-2 text-muted-foreground/70 line-through tabular-nums sm:h-14"
                   >
-                    {startTime}
+                    <span className="font-mono text-sm">{startTime}</span>
+                    <span className="hidden text-[10px] no-underline sm:block">
+                      Terisi
+                    </span>
                   </Button>
                 )
               }
@@ -124,9 +148,12 @@ export default function SlotGrid({
                     variant="outline"
                     disabled
                     aria-label={`Jam ${startTime} WIB tidak cukup untuk ${durationHours} jam berurutan`}
-                    className="h-11 rounded-md border-transparent bg-muted text-muted-foreground tabular-nums"
+                    className="h-12 flex-col gap-0.5 rounded-xl border-dashed border-border bg-white/50 px-2 text-muted-foreground/75 tabular-nums sm:h-14"
                   >
-                    {startTime}
+                    <span className="font-mono text-sm">{startTime}</span>
+                    <span className="hidden font-mono text-[10px] sm:block">
+                      s/d {endTime}
+                    </span>
                   </Button>
                 )
               }
@@ -139,29 +166,58 @@ export default function SlotGrid({
                   aria-pressed={false}
                   aria-label={`Pilih jam ${startTime} WIB`}
                   onClick={() => onSelectStartAt(slot.startAt)}
-                  className="h-11 rounded-md tabular-nums hover:bg-accent hover:text-accent-foreground"
+                  className="h-12 flex-col gap-0.5 rounded-xl border-border bg-white px-2 text-foreground tabular-nums transition-all hover:border-skybrand hover:bg-accent/55 sm:h-14"
                 >
-                  {startTime}
+                  <span className="font-mono text-sm font-semibold">
+                    {startTime}
+                  </span>
+                  <span className="hidden font-mono text-[10px] text-muted-foreground sm:block">
+                    s/d {endTime}
+                  </span>
                 </Button>
               )
             })}
+          </div>
+
+          <div
+            className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground"
+            aria-hidden="true"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-2.5 rounded-full border border-border bg-white" />
+              <span>Tersedia</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-2.5 rounded-full bg-carbon ring-2 ring-lime" />
+              <span>Terpilih</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-2.5 rounded-full bg-muted" />
+              <span>Tidak tersedia</span>
+            </span>
           </div>
         </>
       )}
 
       {selectedRange ? (
-        <>
-          <Separator />
-          <div className="rounded-lg bg-secondary p-3 text-sm">
-            <p className="text-xs text-muted-foreground">Ringkasan pilihan</p>
-            <p className="mt-1 font-medium text-foreground tabular-nums">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-skybrand/20 bg-white px-4 py-3 text-sm">
+          <div className="space-y-0.5">
+            <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-skybrand">
+              Jadwal terpilih
+            </p>
+            <p className="font-medium text-foreground tabular-nums">
               {formatDateSummaryWib(selectedRange.startSlot.startAt)} ·{' '}
-              {formatTimeWib(selectedRange.startSlot.startAt)}–
-              {formatTimeWib(selectedRange.endSlot.endAt)} WIB ({durationHours}{' '}
-              jam) · {formatRupiah(pricePerHour * durationHours)}
+              <span className="font-mono text-[13px]">
+                {formatTimeWib(selectedRange.startSlot.startAt)}–
+                {formatTimeWib(selectedRange.endSlot.endAt)}
+              </span>{' '}
+              WIB ({durationHours} jam)
             </p>
           </div>
-        </>
+          <span className="rounded-full bg-lime px-3 py-1 font-mono text-xs font-semibold text-carbon tabular-nums">
+            {formatRupiah(pricePerHour * durationHours)}
+          </span>
+        </div>
       ) : null}
     </div>
   )

@@ -36,6 +36,12 @@ const timeFormatterWib = new Intl.DateTimeFormat('id-ID', {
   timeZone: JAKARTA_TIMEZONE,
 })
 
+const shortDayMonthFormatterWib = new Intl.DateTimeFormat('id-ID', {
+  day: 'numeric',
+  month: 'short',
+  timeZone: JAKARTA_TIMEZONE,
+})
+
 function toDate(value: Date | string): Date {
   if (value instanceof Date) {
     return value
@@ -68,6 +74,15 @@ export function formatDateSummaryWib(value: Date | string): string {
     return '-'
   }
   return dateSummaryFormatterWib.format(date)
+}
+
+/** Format day and short month in WIB, e.g. `10 Des`. */
+export function formatShortDateWib(value: Date | string): string {
+  const date = toDate(value)
+  if (Number.isNaN(date.getTime())) {
+    return '-'
+  }
+  return shortDayMonthFormatterWib.format(date)
 }
 
 /** Format date and time in WIB, e.g. `Kamis, 10 Des 2026 · 09:00 WIB`. */

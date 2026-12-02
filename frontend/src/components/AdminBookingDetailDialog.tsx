@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { isApiError } from '@/api/client'
+import CopyButton from '@/components/CopyButton'
 import StatusBadge from '@/components/StatusBadge'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
@@ -79,11 +80,11 @@ const NOTIFICATION_STATUS_CONFIG: Record<
 > = {
   pending: {
     label: 'Terjadwal',
-    className: 'bg-warning/10 text-warning',
+    className: 'bg-amber-100 text-amber-800',
   },
   sent: {
     label: 'Terkirim',
-    className: 'bg-success/10 text-success',
+    className: 'bg-lime text-carbon',
   },
   failed: {
     label: 'Gagal',
@@ -98,14 +99,18 @@ interface AdminBookingDetailDialogProps {
 
 function DetailSkeleton() {
   return (
-    <div className="space-y-4" aria-busy="true" aria-label="Memuat detail booking">
+    <div
+      className="space-y-4"
+      aria-busy="true"
+      aria-label="Memuat detail booking"
+    >
       <div className="flex items-center justify-between gap-2">
         <Skeleton className="h-6 w-36 rounded-full" />
-        <Skeleton className="h-4 w-24" />
+        <Skeleton className="h-6 w-24 rounded-full" />
       </div>
-      <Skeleton className="h-24 w-full rounded-lg" />
-      <Skeleton className="h-24 w-full rounded-lg" />
-      <Skeleton className="h-28 w-full rounded-lg" />
+      <Skeleton className="h-28 w-full rounded-[20px]" />
+      <Skeleton className="h-28 w-full rounded-[20px]" />
+      <Skeleton className="h-28 w-full rounded-[20px]" />
     </div>
   )
 }
@@ -114,18 +119,26 @@ interface DetailRowProps {
   label: string
   value: string
   tabular?: boolean
+  mono?: boolean
 }
 
-function DetailRow({ label, value, tabular = false }: DetailRowProps) {
+function DetailRow({
+  label,
+  value,
+  tabular = false,
+  mono = false,
+}: DetailRowProps) {
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
       <span className="text-muted-foreground">{label}</span>
       <span
-        className={
-          tabular
-            ? 'min-w-0 max-w-full break-words font-medium text-foreground tabular-nums'
-            : 'min-w-0 max-w-full break-words font-medium text-foreground'
-        }
+        className={[
+          'min-w-0 max-w-full break-words font-medium text-foreground',
+          tabular ? 'tabular-nums' : '',
+          mono ? 'font-mono text-xs tracking-wider' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
       >
         {value}
       </span>
@@ -204,9 +217,9 @@ export default function AdminBookingDetailDialog({
   return (
     <>
       <Dialog open={Boolean(bookingId)} onOpenChange={handleDialogOpenChange}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto p-4 sm:max-w-xl md:p-6">
+        <DialogContent className="max-h-[90vh] overflow-y-auto rounded-[24px] p-5 sm:max-w-2xl md:p-6">
           <DialogHeader className="space-y-1 pr-6">
-            <DialogTitle className="text-lg font-semibold">
+            <DialogTitle className="text-xl font-medium tracking-[-0.02em]">
               Detail Booking
             </DialogTitle>
             <DialogDescription>
@@ -219,7 +232,7 @@ export default function AdminBookingDetailDialog({
           {detailQuery.isPending ? (
             <DetailSkeleton />
           ) : detailQuery.isError ? (
-            <Alert variant="destructive">
+            <Alert variant="destructive" className="rounded-2xl">
               <AlertCircle aria-hidden="true" />
               <AlertTitle>Gagal memuat detail booking</AlertTitle>
               <AlertDescription className="space-y-3">
@@ -233,7 +246,7 @@ export default function AdminBookingDetailDialog({
                   variant="outline"
                   disabled={detailQuery.isFetching}
                   onClick={() => void detailQuery.refetch()}
-                  className="h-11 rounded-md"
+                  className="h-11 rounded-full"
                 >
                   {detailQuery.isFetching ? (
                     <Loader2
@@ -249,46 +262,59 @@ export default function AdminBookingDetailDialog({
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <StatusBadge status={booking.status} />
-                <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                  Kode: {booking.code}
-                </span>
+                <CopyButton
+                  value={booking.code}
+                  label={booking.code}
+                  successMessage={`Kode booking ${booking.code} disalin.`}
+                  ariaLabel={`Salin kode booking ${booking.code}`}
+                  size="xs"
+                  className="font-mono tracking-wider"
+                />
               </div>
 
-              <div className="space-y-2 rounded-lg bg-secondary p-4">
-                <h2 className="text-sm font-semibold text-foreground">
+              <div className="space-y-2.5 rounded-[20px] bg-carbon p-5 text-white">
+                <h2 className="font-mono text-[10px] uppercase tracking-[0.14em] text-lime">
                   Jadwal &amp; Biaya
                 </h2>
-                <DetailRow
-                  label="Tanggal"
-                  value={formatDateSummaryWib(booking.startAt)}
-                />
-                <DetailRow
-                  label="Jam & durasi"
-                  value={`${formatTimeRangeWib(booking.startAt, booking.endAt)} (${booking.durationHours} jam)`}
-                  tabular
-                />
-                <DetailRow
-                  label="Total bayar"
-                  value={formatRupiah(booking.totalAmount)}
-                  tabular
-                />
+                <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+                  <span className="text-white/65">Tanggal</span>
+                  <span className="font-medium">
+                    {formatDateSummaryWib(booking.startAt)}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+                  <span className="text-white/65">Jam &amp; durasi</span>
+                  <span className="font-mono text-xs text-lime tabular-nums">
+                    {formatTimeRangeWib(booking.startAt, booking.endAt)} (
+                    {booking.durationHours} jam)
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+                  <span className="text-white/65">Total bayar</span>
+                  <span className="font-mono text-lg font-semibold text-lime tabular-nums">
+                    {formatRupiah(booking.totalAmount)}
+                  </span>
+                </div>
                 {booking.status === 'cancelled' && booking.cancelledAt ? (
                   <>
-                    <DetailRow
-                      label="Dibatalkan pada"
-                      value={formatDateTimeWib(booking.cancelledAt)}
-                      tabular
-                    />
-                    <DetailRow
-                      label="Alasan batal"
-                      value={booking.cancelReason ?? '-'}
-                    />
+                    <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+                      <span className="text-white/65">Dibatalkan pada</span>
+                      <span className="font-mono text-xs tabular-nums">
+                        {formatDateTimeWib(booking.cancelledAt)}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+                      <span className="text-white/65">Alasan batal</span>
+                      <span className="font-medium">
+                        {booking.cancelReason ?? '-'}
+                      </span>
+                    </div>
                   </>
                 ) : null}
               </div>
 
-              <div className="space-y-2 rounded-lg border border-border p-4">
-                <h2 className="text-sm font-semibold text-foreground">
+              <div className="space-y-2.5 rounded-[20px] bg-secondary p-4 sm:p-5">
+                <h2 className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
                   Data Pelanggan
                 </h2>
                 <DetailRow label="Nama" value={booking.customerName} />
@@ -316,8 +342,8 @@ export default function AdminBookingDetailDialog({
                 />
               </div>
 
-              <div className="space-y-2 rounded-lg border border-border p-4">
-                <h2 className="text-sm font-semibold text-foreground">
+              <div className="space-y-2.5 rounded-[20px] border border-border p-4 sm:p-5">
+                <h2 className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
                   Pembayaran
                 </h2>
                 {payment ? (
@@ -326,11 +352,20 @@ export default function AdminBookingDetailDialog({
                       label="Status"
                       value={PAYMENT_STATUS_LABEL[payment.status]}
                     />
-                    <DetailRow
-                      label="Order ID Midtrans"
-                      value={payment.midtransOrderId}
-                      tabular
-                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                      <span className="text-muted-foreground">
+                        Order ID Midtrans
+                      </span>
+                      <CopyButton
+                        value={payment.midtransOrderId}
+                        label={payment.midtransOrderId}
+                        successMessage="Order ID Midtrans disalin."
+                        ariaLabel="Salin Order ID Midtrans"
+                        variant="secondary"
+                        size="xs"
+                        className="font-mono text-xs tracking-wider"
+                      />
+                    </div>
                     <DetailRow
                       label="Nominal"
                       value={formatRupiah(payment.grossAmount)}
@@ -353,8 +388,8 @@ export default function AdminBookingDetailDialog({
                 )}
               </div>
 
-              <div className="space-y-3 rounded-lg border border-border p-4">
-                <h2 className="text-sm font-semibold text-foreground">
+              <div className="space-y-3 rounded-[20px] border border-border p-4 sm:p-5">
+                <h2 className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
                   Status Notifikasi
                 </h2>
                 {notifications.length === 0 ? (
@@ -375,7 +410,7 @@ export default function AdminBookingDetailDialog({
                       return (
                         <div
                           key={`${item.channel}-${item.type}-${index}`}
-                          className="space-y-1.5 rounded-md bg-secondary p-3 text-sm"
+                          className="space-y-1.5 rounded-2xl bg-secondary/70 p-3.5 text-sm"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="font-medium text-foreground">
@@ -384,7 +419,7 @@ export default function AdminBookingDetailDialog({
                             </span>
                             <Badge
                               variant="outline"
-                              className={`h-auto gap-1 rounded-full border-transparent px-2 py-0.5 text-xs font-medium ${statusCfg.className}`}
+                              className={`h-auto gap-1 rounded-full border-transparent px-2.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider ${statusCfg.className}`}
                             >
                               <StatusIcon
                                 className="size-3"
@@ -393,7 +428,7 @@ export default function AdminBookingDetailDialog({
                               <span>{statusCfg.label}</span>
                             </Badge>
                           </div>
-                          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                          <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px] text-muted-foreground tabular-nums">
                             <span>
                               Jadwal: {formatDateTimeWib(item.scheduledAt)}
                             </span>
@@ -419,7 +454,7 @@ export default function AdminBookingDetailDialog({
                       type="button"
                       variant="outline"
                       onClick={() => handleDialogOpenChange(false)}
-                      className="h-11 rounded-md"
+                      className="h-11 rounded-full px-5"
                     >
                       Tutup
                     </Button>
@@ -427,10 +462,10 @@ export default function AdminBookingDetailDialog({
                       type="button"
                       variant="destructive"
                       onClick={handleOpenCancel}
-                      className="h-11 rounded-md"
+                      className="h-11 rounded-full px-5"
                     >
                       <XCircle className="size-4" aria-hidden="true" />
-                      <span>Batalkan</span>
+                      <span>Batalkan Booking</span>
                     </Button>
                   </div>
                 </>
@@ -448,7 +483,7 @@ export default function AdminBookingDetailDialog({
           }
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="rounded-[24px]">
           <AlertDialogHeader>
             <AlertDialogTitle>Batalkan booking ini?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -462,7 +497,7 @@ export default function AdminBookingDetailDialog({
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <Label htmlFor="cancel-reason">Alasan pembatalan (opsional)</Label>
-              <span className="text-xs text-muted-foreground tabular-nums">
+              <span className="font-mono text-xs text-muted-foreground tabular-nums">
                 {cancelReason.length}/{MAX_CANCEL_REASON_LEN}
               </span>
             </div>
@@ -480,6 +515,7 @@ export default function AdminBookingDetailDialog({
               }}
               aria-invalid={Boolean(cancelError)}
               aria-describedby={cancelError ? 'cancel-reason-error' : undefined}
+              className="rounded-xl"
             />
             {cancelError ? (
               <p
@@ -495,7 +531,7 @@ export default function AdminBookingDetailDialog({
           <AlertDialogFooter>
             <AlertDialogCancel
               disabled={cancelMutation.isPending}
-              className="h-11 rounded-md"
+              className="h-11 rounded-full"
             >
               Kembali
             </AlertDialogCancel>
@@ -504,7 +540,7 @@ export default function AdminBookingDetailDialog({
               variant="destructive"
               disabled={cancelMutation.isPending}
               onClick={() => void handleConfirmCancel()}
-              className="h-11 rounded-md"
+              className="h-11 rounded-full"
             >
               {cancelMutation.isPending ? (
                 <>

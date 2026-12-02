@@ -1,36 +1,27 @@
-import { Link } from 'react-router-dom'
-import { AlertCircle } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-} from '@/components/ui/card'
+import LimePillButton from '@/components/LimePillButton'
 
 export default function NotFoundPage() {
   return (
-    <Card className="rounded-lg shadow-sm">
-      <CardHeader className="space-y-2 p-4 md:p-6">
-        <div className="flex items-center gap-2 text-muted-foreground">
-          <AlertCircle className="size-5" aria-hidden="true" />
-          <span className="text-sm font-medium">404</span>
+    <div className="mx-auto max-w-lg px-2 py-8 sm:py-14">
+      <section className="space-y-6 rounded-[24px] bg-secondary p-6 sm:p-8">
+        <span className="inline-flex items-center gap-2 rounded-full bg-carbon px-3 py-1 font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-lime">
+          Error 404
+        </span>
+
+        <div className="space-y-2">
+          <h1 className="text-3xl font-medium tracking-[-0.03em] text-foreground sm:text-4xl">
+            Halaman tidak ditemukan
+          </h1>
+          <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
+            Tautan atau kode booking yang kamu buka tidak tersedia atau sudah
+            dipindahkan.
+          </p>
         </div>
-        <h1
-          data-slot="card-title"
-          className="text-2xl font-semibold tracking-tight md:text-3xl"
-        >
-          Halaman tidak ditemukan
-        </h1>
-        <CardDescription className="text-sm text-muted-foreground">
-          Tautan yang kamu buka tidak tersedia atau sudah dipindahkan.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="p-4 pt-0 md:p-6 md:pt-0">
-        <Button asChild className="h-11 w-full rounded-md md:w-auto">
-          <Link to="/">Kembali ke Beranda</Link>
-        </Button>
-      </CardContent>
-    </Card>
+
+        <LimePillButton to="/" size="md">
+          Kembali ke Beranda
+        </LimePillButton>
+      </section>
+    </div>
   )
 }

@@ -3,8 +3,9 @@
 @import "shadcn/tailwind.css";
 
 @theme inline {
-  --font-heading: var(--font-sans);
-  --font-sans: "Inter", system-ui, sans-serif;
+  --font-heading: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -20,6 +21,11 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-lime: var(--lime);
+  --color-lime-foreground: var(--lime-foreground);
+  --color-skybrand: var(--skybrand);
+  --color-skycyan: var(--skycyan);
+  --color-carbon: var(--carbon);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
@@ -35,28 +41,33 @@
 }
 
 :root {
-  --background: #FAFAF9;
-  --foreground: #1C1917;
+  --background: #FFFFFF;
+  --foreground: #0F1012;
   --card: #FFFFFF;
-  --card-foreground: #1C1917;
+  --card-foreground: #0F1012;
   --popover: #FFFFFF;
-  --popover-foreground: #1C1917;
-  --primary: #4F46E5;
+  --popover-foreground: #0F1012;
+  --primary: #0F1012;
   --primary-foreground: #FFFFFF;
-  --secondary: #F5F5F4;
-  --secondary-foreground: #1C1917;
-  --muted: #F5F5F4;
-  --muted-foreground: #78716C;
-  --accent: #EEF2FF;
-  --accent-foreground: #3730A3;
+  --secondary: #F3F4F6;
+  --secondary-foreground: #0F1012;
+  --muted: #F3F4F6;
+  --muted-foreground: #71757F;
+  --accent: #E8F4FE;
+  --accent-foreground: #0564B8;
+  --lime: #D6FC51;
+  --lime-foreground: #0F1012;
+  --skybrand: #0564B8;
+  --skycyan: #4CBDF5;
+  --carbon: #0F1012;
   --destructive: #DC2626;
   --destructive-foreground: #FFFFFF;
-  --success: #16A34A;
+  --success: #15803D;
   --warning: #D97706;
-  --border: #E7E5E4;
-  --input: #E7E5E4;
-  --ring: #4F46E5;
-  --radius: 0.5rem;
+  --border: #E5E7EB;
+  --input: #E5E7EB;
+  --ring: #0564B8;
+  --radius: 0.75rem;
 }
 
 @layer base {
@@ -64,7 +75,28 @@
     @apply border-border outline-ring/50;
   }
 
-  body {
-    @apply bg-background text-foreground font-sans antialiased;
+  html {
+    scroll-behavior: smooth;
   }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased selection:bg-lime selection:text-carbon;
+    overflow-x: clip;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-heading);
+  }
+}
+
+.sky-hero-gradient {
+  background: linear-gradient(
+    180deg,
+    #0359AA 0%,
+    #0872C9 36%,
+    #1F96EA 68%,
+    #68BEFA 100%
+  );
 }

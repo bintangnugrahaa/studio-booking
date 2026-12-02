@@ -3,11 +3,11 @@ import { useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { AlertCircle, ArrowLeft, Loader2 } from 'lucide-react'
+import LimePillButton from '@/components/LimePillButton'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Separator } from '@/components/ui/separator'
 import { Textarea } from '@/components/ui/textarea'
 import { isApiError } from '@/api/client'
 import { useCreateBooking } from '@/hooks/useBooking'
@@ -267,28 +267,27 @@ export default function BookingForm({
       noValidate
       className="space-y-6"
     >
-      <div className="rounded-lg bg-secondary p-4 text-sm">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0 space-y-1">
-            <p className="text-xs text-muted-foreground">Jadwal dipilih</p>
-            <p className="font-medium text-foreground">
+      <div className="rounded-2xl bg-carbon p-4 text-sm text-white lg:hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 space-y-0.5">
+            <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-white/65">
+              Jadwal dipilih
+            </p>
+            <p className="font-medium text-white">
               {formatDateSummaryWib(startAt)}
             </p>
-            <p className="text-foreground tabular-nums">
+            <p className="font-mono text-xs text-white/80 tabular-nums">
               {formatTimeRangeWib(startAt, endAt)} ({durationHours} jam)
             </p>
           </div>
-          <div className="text-left sm:text-right">
-            <p className="text-xs text-muted-foreground">Total bayar</p>
-            <p className="text-base font-semibold text-foreground tabular-nums">
-              {formatRupiah(totalAmount)}
-            </p>
-          </div>
+          <span className="rounded-full bg-lime px-3.5 py-1 font-mono text-sm font-semibold text-carbon tabular-nums">
+            {formatRupiah(totalAmount)}
+          </span>
         </div>
       </div>
 
       {serverAlert ? (
-        <Alert variant="destructive">
+        <Alert variant="destructive" className="rounded-2xl">
           <AlertCircle aria-hidden="true" />
           <AlertTitle>{serverAlert.title}</AlertTitle>
           <AlertDescription className="space-y-3">
@@ -299,7 +298,7 @@ export default function BookingForm({
                 variant="outline"
                 disabled={isSubmitting}
                 onClick={() => onBack(getValues())}
-                className="h-11 rounded-md"
+                className="h-11 rounded-full"
               >
                 Pilih ulang jadwal
               </Button>
@@ -321,7 +320,7 @@ export default function BookingForm({
             aria-describedby={
               errors.customerName ? 'customerName-error' : undefined
             }
-            className="h-11"
+            className="h-11 rounded-xl bg-white"
             {...register('customerName')}
           />
           {errors.customerName ? (
@@ -335,85 +334,87 @@ export default function BookingForm({
           ) : null}
         </div>
 
-        <div className="space-y-2">
-          <Label htmlFor="customerPhone">Nomor WhatsApp</Label>
-          <Input
-            id="customerPhone"
-            type="tel"
-            inputMode="tel"
-            autoComplete="tel"
-            placeholder="Contoh: 081234567890"
-            disabled={isSubmitting}
-            aria-invalid={Boolean(errors.customerPhone)}
-            aria-describedby={
-              errors.customerPhone
-                ? 'customerPhone-hint customerPhone-error'
-                : 'customerPhone-hint'
-            }
-            className="h-11"
-            {...register('customerPhone')}
-          />
-          <p id="customerPhone-hint" className="text-xs text-muted-foreground">
-            Konfirmasi dan pengingat otomatis dikirim ke nomor ini (awalan 08,
-            62, atau +62).
-          </p>
-          {errors.customerPhone ? (
-            <p
-              id="customerPhone-error"
-              role="alert"
-              className="text-sm text-destructive"
-            >
-              {errors.customerPhone.message}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="space-y-2">
+            <Label htmlFor="customerPhone">Nomor WhatsApp</Label>
+            <Input
+              id="customerPhone"
+              type="tel"
+              inputMode="tel"
+              autoComplete="tel"
+              placeholder="Contoh: 081234567890"
+              disabled={isSubmitting}
+              aria-invalid={Boolean(errors.customerPhone)}
+              aria-describedby={
+                errors.customerPhone
+                  ? 'customerPhone-hint customerPhone-error'
+                  : 'customerPhone-hint'
+              }
+              className="h-11 rounded-xl bg-white"
+              {...register('customerPhone')}
+            />
+            <p id="customerPhone-hint" className="text-xs text-muted-foreground">
+              Konfirmasi &amp; pengingat WA (awalan 08, 62, atau +62).
             </p>
-          ) : null}
-        </div>
+            {errors.customerPhone ? (
+              <p
+                id="customerPhone-error"
+                role="alert"
+                className="text-sm text-destructive"
+              >
+                {errors.customerPhone.message}
+              </p>
+            ) : null}
+          </div>
 
-        <div className="space-y-2">
-          <Label htmlFor="customerEmail">Email</Label>
-          <Input
-            id="customerEmail"
-            type="email"
-            inputMode="email"
-            autoComplete="email"
-            placeholder="Contoh: budi@example.com"
-            disabled={isSubmitting}
-            aria-invalid={Boolean(errors.customerEmail)}
-            aria-describedby={
-              errors.customerEmail
-                ? 'customerEmail-hint customerEmail-error'
-                : 'customerEmail-hint'
-            }
-            className="h-11"
-            {...register('customerEmail')}
-          />
-          <p id="customerEmail-hint" className="text-xs text-muted-foreground">
-            Salinan detail booking juga dikirim ke email ini.
-          </p>
-          {errors.customerEmail ? (
-            <p
-              id="customerEmail-error"
-              role="alert"
-              className="text-sm text-destructive"
-            >
-              {errors.customerEmail.message}
+          <div className="space-y-2">
+            <Label htmlFor="customerEmail">Email</Label>
+            <Input
+              id="customerEmail"
+              type="email"
+              inputMode="email"
+              autoComplete="email"
+              placeholder="Contoh: budi@example.com"
+              disabled={isSubmitting}
+              aria-invalid={Boolean(errors.customerEmail)}
+              aria-describedby={
+                errors.customerEmail
+                  ? 'customerEmail-hint customerEmail-error'
+                  : 'customerEmail-hint'
+              }
+              className="h-11 rounded-xl bg-white"
+              {...register('customerEmail')}
+            />
+            <p id="customerEmail-hint" className="text-xs text-muted-foreground">
+              Salinan detail booking &amp; pengingat dikirim ke email ini.
             </p>
-          ) : null}
+            {errors.customerEmail ? (
+              <p
+                id="customerEmail-error"
+                role="alert"
+                className="text-sm text-destructive"
+              >
+                {errors.customerEmail.message}
+              </p>
+            ) : null}
+          </div>
         </div>
 
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <Label htmlFor="notes">Catatan (opsional)</Label>
-            <span className="text-xs text-muted-foreground tabular-nums">
+            <span className="font-mono text-xs text-muted-foreground tabular-nums">
               {notesLength}/500
             </span>
           </div>
           <Textarea
             id="notes"
             rows={3}
-            placeholder="Misalnya: bawa 3 orang atau kebutuhan khusus"
+            placeholder="Misalnya: bawa 3 orang atau kebutuhan peralatan khusus"
             disabled={isSubmitting}
             aria-invalid={Boolean(errors.notes)}
             aria-describedby={errors.notes ? 'notes-error' : undefined}
+            className="rounded-xl bg-white"
             {...register('notes')}
           />
           {errors.notes ? (
@@ -428,34 +429,34 @@ export default function BookingForm({
         </div>
       </div>
 
-      <Separator />
-
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center">
+      <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:items-center sm:justify-between">
         <Button
           type="button"
           variant="outline"
           disabled={isSubmitting}
           onClick={() => onBack(getValues())}
-          className="h-11 w-full rounded-md sm:w-auto"
+          className="h-11 w-full rounded-full bg-white px-5 sm:w-auto"
         >
           <ArrowLeft className="size-4" aria-hidden="true" />
           <span>Ubah jadwal</span>
         </Button>
 
-        <Button
+        <LimePillButton
           type="submit"
+          size="md"
           disabled={isSubmitting}
-          className="h-11 w-full flex-1 rounded-md"
+          showArrowBadge={!isSubmitting}
+          className="w-full justify-between sm:w-auto sm:min-w-60"
         >
           {isSubmitting ? (
-            <>
+            <span className="inline-flex items-center gap-2">
               <Loader2 className="size-4 animate-spin" aria-hidden="true" />
               <span>Memproses booking...</span>
-            </>
+            </span>
           ) : (
-            <span>Booking &amp; Bayar</span>
+            <span>Booking &amp; Bayar · {formatRupiah(totalAmount)}</span>
           )}
-        </Button>
+        </LimePillButton>
       </div>
     </form>
   )
