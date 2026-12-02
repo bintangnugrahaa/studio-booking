@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE bookings\n        SET\n            status = 'expired',\n            updated_at = now()\n        WHERE id IN (\n            SELECT id\n            FROM bookings\n            WHERE status = 'pending_payment'\n              AND expires_at < now()\n            FOR UPDATE SKIP LOCKED\n        )\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "18f7dcfa41421f91a075a3a41a7d54e5924bf34a57981963f8fa6bccf3183194"
+}

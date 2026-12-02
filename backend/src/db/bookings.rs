@@ -1,7 +1,8 @@
 use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, PgExecutor, PgPool};
+use uuid::Uuid;
 
-use crate::models::{BookingStatus, PublicBookingRecord, TimeRange};
+use crate::models::{BookingStateRow, BookingStatus, PublicBookingRecord, TimeRange};
 
 /// Global transaction-scoped advisory lock key for serializing studio slot bookings & blocks.
 const STUDIO_SLOT_LOCK_KEY: i64 = 0x5354_5544_494F_0001;
@@ -142,7 +143,7 @@ pub async fn find_public_by_code<'e, E: PgExecutor<'e>>(
 /// Cancel a `pending_payment` booking internally (e.g. when payment provider charge fails).
 pub async fn cancel_booking_by_system<'e, E: PgExecutor<'e>>(
     executor: E,
-    booking_id: uuid::Uuid,
+    booking_id: Uuid,
     reason: &str,
 ) -> Result<u64, sqlx::Error> {
     let result = sqlx::query!(
@@ -163,4 +164,98 @@ pub async fn cancel_booking_by_system<'e, E: PgExecutor<'e>>(
     .await?;
 
     Ok(result.rows_affected())
+}
+
+/// Lock and fetch the booking row associated with a `midtrans_order_id`.
+///
+/// Acquiring the booking lock before the payment lock keeps lock order identical to
+/// `expire_overdue_bookings` and prevents deadlocks.
+pub async fn find_state_by_order_id_for_update<'e, E: PgExecutor<'e>>(
+    executor: E,
+    midtrans_order_id: &str,
+) -> Result<Option<BookingStateRow>, sqlx::Error> {
+    sqlx::query_as!(
+        BookingStateRow,
+        r#"
+        SELECT
+            b.id,
+            b.code,
+            b.status AS "status: BookingStatus"
+        FROM bookings b
+        INNER JOIN payments p ON p.booking_id = b.id
+        WHERE p.midtrans_order_id = $1
+        FOR UPDATE OF b
+        "#,
+        midtrans_order_id,
+    )
+    .fetch_optional(executor)
+    .await
+}
+
+/// Transition a `pending_payment` booking to `confirmed`.
+pub async fn mark_confirmed<'e, E: PgExecutor<'e>>(
+    executor: E,
+    booking_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query!(
+        r#"
+        UPDATE bookings
+        SET
+            status = 'confirmed',
+            updated_at = now()
+        WHERE id = $1
+          AND status = 'pending_payment'
+        "#,
+        booking_id,
+    )
+    .execute(executor)
+    .await?;
+
+    Ok(result.rows_affected())
+}
+
+/// Transition a `pending_payment` booking to `expired`.
+pub async fn mark_expired<'e, E: PgExecutor<'e>>(
+    executor: E,
+    booking_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query!(
+        r#"
+        UPDATE bookings
+        SET
+            status = 'expired',
+            updated_at = now()
+        WHERE id = $1
+          AND status = 'pending_payment'
+        "#,
+        booking_id,
+    )
+    .execute(executor)
+    .await?;
+
+    Ok(result.rows_affected())
+}
+
+/// Expire all overdue `pending_payment` bookings (`expires_at < now()`), returning their IDs.
+pub async fn expire_overdue_bookings<'e, E: PgExecutor<'e>>(
+    executor: E,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        UPDATE bookings
+        SET
+            status = 'expired',
+            updated_at = now()
+        WHERE id IN (
+            SELECT id
+            FROM bookings
+            WHERE status = 'pending_payment'
+              AND expires_at < now()
+            FOR UPDATE SKIP LOCKED
+        )
+        RETURNING id
+        "#,
+    )
+    .fetch_all(executor)
+    .await
 }

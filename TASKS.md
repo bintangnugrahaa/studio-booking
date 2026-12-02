@@ -9,16 +9,11 @@ Terakhir diperbarui: 2026-12-02
 
 ## 🔄 Doing
 
-_(kosong — lanjut ke T3-03)_
+_(kosong — lanjut ke T4-01)_
 
 ---
 
 ## 📋 To Do
-
-### Fase 3 — Pembayaran QRIS
-- [ ] **T3-03** `POST /api/payments/midtrans/notification`: verifikasi signature, update idempoten
-- [ ] **T3-04** Test webhook: signature salah ditolak, kirim ganda aman, transisi status benar
-- [ ] **T3-05** Job expire booking (tiap menit): `pending_payment` lewat `expires_at` → `expired`
 
 ### Fase 4 — Notifikasi
 - [ ] **T4-01** Klien Fonnte (`integrations/fonnte.rs`)
@@ -75,6 +70,9 @@ _(kosong — lanjut ke T3-03)_
 - [x] **T2-07** Test: kondisi balapan (dua request bersamaan, satu menang)
 - [x] **T3-01** Klien Midtrans (`integrations/midtrans.rs`): charge QRIS + `custom_expiry` 15 menit
 - [x] **T3-02** Integrasikan charge ke `POST /api/bookings` (simpan `payments`, kembalikan `qr_url`/`qr_string`)
+- [x] **T3-03** `POST /api/payments/midtrans/notification`: verifikasi signature, update idempoten
+- [x] **T3-04** Test webhook: signature salah ditolak, kirim ganda aman, transisi status benar
+- [x] **T3-05** Job expire booking (tiap menit): `pending_payment` lewat `expires_at` → `expired`
 
 ---
 
@@ -102,3 +100,4 @@ _Tulis keputusan penting, blocker, atau hal yang perlu diingat sesi berikutnya. 
 - `2026-12-02` — `T2-01`, `T2-02`, dan `T2-03` selesai. Menambahkan `chrono` `0.4` (`serde`) dan `chrono-tz` `0.10.4` (`Asia/Jakarta`), helper waktu `util/time.rs` (format ISO 8601 `+07:00`), endpoint `GET /api/studio`, service murni `calculate_availability`, dan `GET /api/availability?date=`. Error `VALIDATION_ERROR` memakai `details.fields.date` berupa objek `{ "date": "<pesan>" }`. Cache `.sqlx/` diperbarui.
 - `2026-12-02` — `T2-04` s.d. `T2-07` selesai. Menambahkan `rand` `0.10` (`0.10.4`) dan `uuid` `1` (`v4`, `serde`), `util/phone.rs` (`628...`), `util/code.rs` (10 karakter tanpa `0/O/1/I`), validasi & aturan bisnis booking, transaksi `POST /api/bookings` dengan `pg_advisory_xact_lock` + cek `blocked_slots` + pemetaan `bookings_no_overlap` (`23P01`) ke `409 SLOT_TAKEN` (sementara `payment: null`), `GET /api/bookings/{code}`, serta test kondisi balapan. Cache `.sqlx/` diperbarui.
 - `2026-12-02` — `T3-01` dan `T3-02` selesai. Menambahkan klien Midtrans QRIS (`integrations/midtrans.rs`, Basic Auth, `custom_expiry` 15 menit, tanpa SDK), mengintegrasikan charge ke `POST /api/bookings` (simpan baris `payments` `pending`, otomatis batalkan booking dengan alasan `"payment provider error"` → `502 PAYMENT_PROVIDER_ERROR` bila charge gagal), serta memperbarui `.sqlx/` dan test mock. Terverifikasi lulus seluruh cek kualitas (`fmt`, `clippy`, 42 test, `SQLX_OFFLINE=true`) dan uji coba live ke Midtrans Sandbox (`POST /api/bookings` mengembalikan `201` dengan `qr_url` PNG `200` + `qr_string`, dan `GET /api/bookings/{code}` mengembalikan `qr_url`/`qr_string` hanya saat `pending`).
+- `2026-12-02` — `T3-03`, `T3-04`, dan `T3-05` selesai. Menambahkan `sha2` (`0.11.3`), `hex` (`0.4.3`), dan `tokio-cron-scheduler` (`0.15.1`; `TECH_STACK.md` diperbarui dari `0.14` → `0.15` sesuai persetujuan). Mengimplementasikan `POST /api/payments/midtrans/notification` (verifikasi `signature_key` SHA-512 constant-time, lock baris `bookings` → `payments` `FOR UPDATE`, simpan `raw_notification` & `paid_at`, idempoten untuk duplikat/status final, placeholder `TODO(T4-03)`), serta scheduler `expire_bookings` tiap menit (`"0 * * * * *"`) yang dijalankan dari `main.rs`. Cache `.sqlx/` diperbarui. Cek manual bayar QR di Midtrans Sandbox via tunnel + Notification URL menunggu uji langsung oleh pemilik repo.

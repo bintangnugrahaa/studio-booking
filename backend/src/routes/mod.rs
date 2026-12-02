@@ -13,6 +13,7 @@ use crate::state::AppState;
 pub mod availability;
 pub mod bookings;
 pub mod health;
+pub mod payments;
 pub mod studio;
 
 /// Build the HTTP router with CORS, request tracing, and timeout middleware.
@@ -43,6 +44,10 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         .route("/api/availability", get(availability::get_availability))
         .route("/api/bookings", post(bookings::create_booking))
         .route("/api/bookings/{code}", get(bookings::get_booking))
+        .route(
+            "/api/payments/midtrans/notification",
+            post(payments::midtrans_notification),
+        )
         .with_state(state)
         .layer(timeout)
         .layer(trace)
@@ -1003,6 +1008,542 @@ mod tests {
         .expect("count query should succeed");
         assert_eq!(partial_stored, 1);
         assert_eq!(midtrans_calls.load(Ordering::SeqCst), 2);
+
+        server.abort();
+        midtrans_handle.abort();
+    }
+
+    fn sign_midtrans_webhook(
+        order_id: &str,
+        status_code: &str,
+        gross_amount: &str,
+        server_key: &str,
+    ) -> String {
+        use sha2::{Digest, Sha512};
+
+        hex::encode(Sha512::digest(
+            format!("{order_id}{status_code}{gross_amount}{server_key}").as_bytes(),
+        ))
+    }
+
+    async fn create_booking_via_api(
+        client: &reqwest::Client,
+        addr: SocketAddr,
+        date_str: &str,
+        hour: u32,
+    ) -> String {
+        let resp = client
+            .post(format!("http://{addr}/api/bookings"))
+            .json(&json!({
+                "start_at": format!("{date_str}T{hour:02}:00:00+07:00"),
+                "duration_hours": 2,
+                "customer_name": "Budi Santoso",
+                "customer_phone": "081234567890",
+                "customer_email": "budi@example.com"
+            }))
+            .send()
+            .await
+            .expect("create booking request should complete");
+        assert_eq!(resp.status(), StatusCode::CREATED);
+        let body: Value = resp.json().await.expect("valid json");
+        body["booking"]["code"]
+            .as_str()
+            .expect("booking code")
+            .to_string()
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn midtrans_webhook_rejects_invalid_signature_and_handles_unknown_order(pool: PgPool) {
+        let target_date = time::today_wib(Utc::now()) + Duration::days(2);
+        let date_str = target_date.format("%Y-%m-%d").to_string();
+        let (midtrans_url, _, midtrans_handle) = spawn_mock_midtrans_ok().await;
+        let (addr, server) = spawn_test_server_with_midtrans(pool.clone(), &midtrans_url).await;
+        let client = reqwest::Client::new();
+
+        let code = create_booking_via_api(&client, addr, &date_str, 9).await;
+        let order_id = format!("BK-{code}");
+
+        // Invalid signature -> 401 UNAUTHORIZED, no DB mutation.
+        let invalid_resp = client
+            .post(format!("http://{addr}/api/payments/midtrans/notification"))
+            .json(&json!({
+                "order_id": order_id,
+                "status_code": "200",
+                "gross_amount": "200000.00",
+                "transaction_status": "settlement",
+                "transaction_id": "mid-tx-bad-sig",
+                "signature_key": "0000000000000000"
+            }))
+            .send()
+            .await
+            .expect("webhook request should complete");
+        assert_eq!(invalid_resp.status(), StatusCode::UNAUTHORIZED);
+        let err_body: Value = invalid_resp.json().await.expect("valid json");
+        assert_eq!(err_body["error"]["code"], "UNAUTHORIZED");
+
+        // Missing signature_key -> 401 UNAUTHORIZED.
+        let missing_sig_resp = client
+            .post(format!("http://{addr}/api/payments/midtrans/notification"))
+            .json(&json!({
+                "order_id": order_id,
+                "status_code": "200",
+                "gross_amount": "200000.00",
+                "transaction_status": "settlement"
+            }))
+            .send()
+            .await
+            .expect("webhook request should complete");
+        assert_eq!(missing_sig_resp.status(), StatusCode::UNAUTHORIZED);
+
+        let unchanged = sqlx::query!(
+            r#"
+            SELECT
+                b.status::text AS "booking_status!",
+                p.status::text AS "payment_status!",
+                p.paid_at,
+                p.raw_notification
+            FROM bookings b
+            INNER JOIN payments p ON p.booking_id = b.id
+            WHERE b.code = $1
+            "#,
+            code,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("booking and payment row should exist");
+        assert_eq!(unchanged.booking_status, "pending_payment");
+        assert_eq!(unchanged.payment_status, "pending");
+        assert!(unchanged.paid_at.is_none());
+        assert!(unchanged.raw_notification.is_none());
+
+        // Unknown order_id with valid signature -> 200 { "status": "ok" }.
+        let unknown_order_id = "BK-UNKNOWN999";
+        let unknown_sig = sign_midtrans_webhook(
+            unknown_order_id,
+            "200",
+            "200000.00",
+            &test_config().midtrans_server_key,
+        );
+        let unknown_resp = client
+            .post(format!("http://{addr}/api/payments/midtrans/notification"))
+            .json(&json!({
+                "order_id": unknown_order_id,
+                "status_code": "200",
+                "gross_amount": "200000.00",
+                "transaction_status": "settlement",
+                "signature_key": unknown_sig
+            }))
+            .send()
+            .await
+            .expect("unknown order webhook should complete");
+        assert_eq!(unknown_resp.status(), StatusCode::OK);
+        let unknown_body: Value = unknown_resp.json().await.expect("valid json");
+        assert_eq!(unknown_body, json!({ "status": "ok" }));
+
+        server.abort();
+        midtrans_handle.abort();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn midtrans_webhook_settlement_and_duplicate_notifications_are_idempotent(pool: PgPool) {
+        let target_date = time::today_wib(Utc::now()) + Duration::days(2);
+        let date_str = target_date.format("%Y-%m-%d").to_string();
+        let (midtrans_url, _, midtrans_handle) = spawn_mock_midtrans_ok().await;
+        let (addr, server) = spawn_test_server_with_midtrans(pool.clone(), &midtrans_url).await;
+        let client = reqwest::Client::new();
+        let server_key = test_config().midtrans_server_key;
+
+        let code = create_booking_via_api(&client, addr, &date_str, 11).await;
+        let order_id = format!("BK-{code}");
+
+        // 1. Intermediate "pending" webhook saves raw_notification without changing booking status.
+        let pending_sig = sign_midtrans_webhook(&order_id, "201", "200000.00", &server_key);
+        let pending_payload = json!({
+            "order_id": order_id,
+            "status_code": "201",
+            "gross_amount": "200000.00",
+            "transaction_status": "pending",
+            "transaction_id": "mid-tx-notif-pending",
+            "signature_key": pending_sig
+        });
+        let pending_resp = client
+            .post(format!("http://{addr}/api/payments/midtrans/notification"))
+            .json(&pending_payload)
+            .send()
+            .await
+            .expect("pending webhook should succeed");
+        assert_eq!(pending_resp.status(), StatusCode::OK);
+
+        let after_pending = sqlx::query!(
+            r#"
+            SELECT
+                b.status::text AS "booking_status!",
+                p.status::text AS "payment_status!",
+                p.paid_at,
+                p.raw_notification
+            FROM bookings b
+            INNER JOIN payments p ON p.booking_id = b.id
+            WHERE b.code = $1
+            "#,
+            code,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("booking row");
+        assert_eq!(after_pending.booking_status, "pending_payment");
+        assert_eq!(after_pending.payment_status, "pending");
+        assert!(after_pending.paid_at.is_none());
+        assert_eq!(after_pending.raw_notification, Some(pending_payload));
+
+        // 2. First "settlement" webhook confirms booking, sets paid_at, stores raw_notification.
+        let settle_sig = sign_midtrans_webhook(&order_id, "200", "200000.00", &server_key);
+        let settle_payload = json!({
+            "order_id": order_id,
+            "status_code": "200",
+            "gross_amount": "200000.00",
+            "transaction_status": "settlement",
+            "transaction_id": "mid-tx-settled-1",
+            "payment_type": "qris",
+            "signature_key": settle_sig
+        });
+        let settle_resp = client
+            .post(format!("http://{addr}/api/payments/midtrans/notification"))
+            .json(&settle_payload)
+            .send()
+            .await
+            .expect("settlement webhook should succeed");
+        assert_eq!(settle_resp.status(), StatusCode::OK);
+        assert_eq!(
+            settle_resp.json::<Value>().await.expect("valid json"),
+            json!({ "status": "ok" })
+        );
+
+        let after_settle = sqlx::query!(
+            r#"
+            SELECT
+                b.status::text AS "booking_status!",
+                p.status::text AS "payment_status!",
+                p.midtrans_transaction_id,
+                p.paid_at,
+                p.raw_notification
+            FROM bookings b
+            INNER JOIN payments p ON p.booking_id = b.id
+            WHERE b.code = $1
+            "#,
+            code,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("settled row");
+        assert_eq!(after_settle.booking_status, "confirmed");
+        assert_eq!(after_settle.payment_status, "settlement");
+        assert_eq!(
+            after_settle.midtrans_transaction_id.as_deref(),
+            Some("mid-tx-settled-1")
+        );
+        let first_paid_at = after_settle.paid_at.expect("paid_at should be set");
+        assert_eq!(after_settle.raw_notification, Some(settle_payload.clone()));
+
+        // GET /api/bookings/{code} reflects confirmed & hides QR data.
+        let status_resp = client
+            .get(format!("http://{addr}/api/bookings/{code}"))
+            .send()
+            .await
+            .expect("get booking should succeed");
+        assert_eq!(status_resp.status(), StatusCode::OK);
+        let status_body: Value = status_resp.json().await.expect("valid json");
+        assert_eq!(status_body["booking"]["status"], "confirmed");
+        assert_eq!(status_body["payment"]["status"], "settlement");
+        assert!(status_body["payment"]["qr_url"].is_null());
+        assert!(status_body["payment"]["qr_string"].is_null());
+        assert!(status_body["payment"]["paid_at"].is_string());
+
+        // 3. Duplicate "settlement" and subsequent late "expire" webhook are idempotent no-ops.
+        let dup_resp = client
+            .post(format!("http://{addr}/api/payments/midtrans/notification"))
+            .json(&settle_payload)
+            .send()
+            .await
+            .expect("duplicate webhook should succeed");
+        assert_eq!(dup_resp.status(), StatusCode::OK);
+
+        let late_expire_sig = sign_midtrans_webhook(&order_id, "202", "200000.00", &server_key);
+        let late_expire_resp = client
+            .post(format!("http://{addr}/api/payments/midtrans/notification"))
+            .json(&json!({
+                "order_id": order_id,
+                "status_code": "202",
+                "gross_amount": "200000.00",
+                "transaction_status": "expire",
+                "signature_key": late_expire_sig
+            }))
+            .send()
+            .await
+            .expect("late expire webhook should succeed");
+        assert_eq!(late_expire_resp.status(), StatusCode::OK);
+
+        let after_dups = sqlx::query!(
+            r#"
+            SELECT
+                b.status::text AS "booking_status!",
+                p.status::text AS "payment_status!",
+                p.paid_at
+            FROM bookings b
+            INNER JOIN payments p ON p.booking_id = b.id
+            WHERE b.code = $1
+            "#,
+            code,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("row after duplicates");
+        assert_eq!(after_dups.booking_status, "confirmed");
+        assert_eq!(after_dups.payment_status, "settlement");
+        assert_eq!(after_dups.paid_at, Some(first_paid_at));
+
+        server.abort();
+        midtrans_handle.abort();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn midtrans_webhook_expire_cancel_deny_map_statuses_and_free_slots(pool: PgPool) {
+        let target_date = time::today_wib(Utc::now()) + Duration::days(3);
+        let date_str = target_date.format("%Y-%m-%d").to_string();
+        let (midtrans_url, _, midtrans_handle) = spawn_mock_midtrans_ok().await;
+        let (addr, server) = spawn_test_server_with_midtrans(pool.clone(), &midtrans_url).await;
+        let client = reqwest::Client::new();
+        let server_key = test_config().midtrans_server_key;
+
+        for (hour, midtrans_status, expected_payment_status, expected_booking_status) in [
+            (9, "expire", "expire", "expired"),
+            (12, "cancel", "cancel", "cancelled"),
+            (15, "deny", "deny", "cancelled"),
+        ] {
+            let code = create_booking_via_api(&client, addr, &date_str, hour).await;
+            let order_id = format!("BK-{code}");
+            let status_code = if midtrans_status == "deny" {
+                "202"
+            } else {
+                "200"
+            };
+            let sig = sign_midtrans_webhook(&order_id, status_code, "200000.00", &server_key);
+            let payload = json!({
+                "order_id": order_id,
+                "status_code": status_code,
+                "gross_amount": "200000.00",
+                "transaction_status": midtrans_status,
+                "transaction_id": format!("mid-tx-{midtrans_status}"),
+                "signature_key": sig
+            });
+
+            let resp = client
+                .post(format!("http://{addr}/api/payments/midtrans/notification"))
+                .json(&payload)
+                .send()
+                .await
+                .expect("webhook should complete");
+            assert_eq!(resp.status(), StatusCode::OK);
+            assert_eq!(
+                resp.json::<Value>().await.expect("valid json"),
+                json!({ "status": "ok" })
+            );
+
+            let row = sqlx::query!(
+                r#"
+                SELECT
+                    b.status::text AS "booking_status!",
+                    b.cancelled_at,
+                    p.status::text AS "payment_status!",
+                    p.paid_at,
+                    p.raw_notification
+                FROM bookings b
+                INNER JOIN payments p ON p.booking_id = b.id
+                WHERE b.code = $1
+                "#,
+                code,
+            )
+            .fetch_one(&pool)
+            .await
+            .expect("booking and payment row");
+
+            assert_eq!(row.payment_status, expected_payment_status);
+            assert_eq!(row.booking_status, expected_booking_status);
+            assert!(row.paid_at.is_none());
+            assert_eq!(row.raw_notification, Some(payload));
+            if expected_booking_status == "cancelled" {
+                assert!(row.cancelled_at.is_some());
+            } else {
+                assert!(row.cancelled_at.is_none());
+            }
+
+            // Late settlement for an already finalized expired/cancelled booking must stay ignored.
+            let late_sig = sign_midtrans_webhook(&order_id, "200", "200000.00", &server_key);
+            let late_resp = client
+                .post(format!("http://{addr}/api/payments/midtrans/notification"))
+                .json(&json!({
+                    "order_id": order_id,
+                    "status_code": "200",
+                    "gross_amount": "200000.00",
+                    "transaction_status": "settlement",
+                    "signature_key": late_sig
+                }))
+                .send()
+                .await
+                .expect("late settlement webhook should complete");
+            assert_eq!(late_resp.status(), StatusCode::OK);
+
+            let unchanged = sqlx::query!(
+                r#"
+                SELECT b.status::text AS "booking_status!", p.status::text AS "payment_status!"
+                FROM bookings b
+                INNER JOIN payments p ON p.booking_id = b.id
+                WHERE b.code = $1
+                "#,
+                code,
+            )
+            .fetch_one(&pool)
+            .await
+            .expect("row after late settlement");
+            assert_eq!(unchanged.booking_status, expected_booking_status);
+            assert_eq!(unchanged.payment_status, expected_payment_status);
+
+            // Slot is now free for a new booking.
+            let _rebooked = create_booking_via_api(&client, addr, &date_str, hour).await;
+        }
+
+        server.abort();
+        midtrans_handle.abort();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn expire_bookings_job_expires_overdue_payments_and_releases_slot(pool: PgPool) {
+        let target_date = time::today_wib(Utc::now()) + Duration::days(4);
+        let date_str = target_date.format("%Y-%m-%d").to_string();
+        let (midtrans_url, _, midtrans_handle) = spawn_mock_midtrans_ok().await;
+        let (addr, server) = spawn_test_server_with_midtrans(pool.clone(), &midtrans_url).await;
+        let client = reqwest::Client::new();
+        let server_key = test_config().midtrans_server_key;
+
+        // 1. Create three bookings: overdue pending, active non-overdue pending, and confirmed.
+        let overdue_code = create_booking_via_api(&client, addr, &date_str, 9).await;
+        let fresh_code = create_booking_via_api(&client, addr, &date_str, 12).await;
+        let confirmed_code = create_booking_via_api(&client, addr, &date_str, 15).await;
+
+        // Confirm the third booking via webhook so it has a settled payment, and backdate its expires_at too.
+        let confirmed_order_id = format!("BK-{confirmed_code}");
+        let settle_sig =
+            sign_midtrans_webhook(&confirmed_order_id, "200", "200000.00", &server_key);
+        let settle_resp = client
+            .post(format!("http://{addr}/api/payments/midtrans/notification"))
+            .json(&json!({
+                "order_id": confirmed_order_id,
+                "status_code": "200",
+                "gross_amount": "200000.00",
+                "transaction_status": "settlement",
+                "signature_key": settle_sig
+            }))
+            .send()
+            .await
+            .expect("settlement webhook should succeed");
+        assert_eq!(settle_resp.status(), StatusCode::OK);
+
+        // Simulate 16 minutes passing for the overdue booking (and even confirmed booking).
+        sqlx::query!(
+            r#"
+            UPDATE bookings
+            SET expires_at = now() - interval '1 minute'
+            WHERE code IN ($1, $2)
+            "#,
+            overdue_code,
+            confirmed_code,
+        )
+        .execute(&pool)
+        .await
+        .expect("backdate expires_at");
+
+        // While overdue booking is still pending_payment, the slot remains blocked.
+        let conflict_before = client
+            .post(format!("http://{addr}/api/bookings"))
+            .json(&json!({
+                "start_at": format!("{date_str}T09:00:00+07:00"),
+                "duration_hours": 2,
+                "customer_name": "Siti Aminah",
+                "customer_phone": "081299998888",
+                "customer_email": "siti@example.com"
+            }))
+            .send()
+            .await
+            .expect("conflict request should complete");
+        assert_eq!(conflict_before.status(), StatusCode::CONFLICT);
+
+        // Run expire job service.
+        let expired_count = crate::services::booking::expire_overdue_bookings(&pool)
+            .await
+            .expect("expire job should succeed");
+        assert_eq!(expired_count, 1);
+
+        // Overdue booking -> expired and its payment -> expire.
+        let overdue_row = sqlx::query!(
+            r#"
+            SELECT b.status::text AS "booking_status!", p.status::text AS "payment_status!"
+            FROM bookings b
+            INNER JOIN payments p ON p.booking_id = b.id
+            WHERE b.code = $1
+            "#,
+            overdue_code,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("overdue row");
+        assert_eq!(overdue_row.booking_status, "expired");
+        assert_eq!(overdue_row.payment_status, "expire");
+
+        // Fresh pending booking and confirmed booking remain untouched.
+        let fresh_row = sqlx::query!(
+            r#"
+            SELECT b.status::text AS "booking_status!", p.status::text AS "payment_status!"
+            FROM bookings b
+            INNER JOIN payments p ON p.booking_id = b.id
+            WHERE b.code = $1
+            "#,
+            fresh_code,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("fresh row");
+        assert_eq!(fresh_row.booking_status, "pending_payment");
+        assert_eq!(fresh_row.payment_status, "pending");
+
+        let confirmed_row = sqlx::query!(
+            r#"
+            SELECT b.status::text AS "booking_status!", p.status::text AS "payment_status!"
+            FROM bookings b
+            INNER JOIN payments p ON p.booking_id = b.id
+            WHERE b.code = $1
+            "#,
+            confirmed_code,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("confirmed row");
+        assert_eq!(confirmed_row.booking_status, "confirmed");
+        assert_eq!(confirmed_row.payment_status, "settlement");
+
+        // Public status endpoint reflects expired & masks QR fields.
+        let status_resp = client
+            .get(format!("http://{addr}/api/bookings/{overdue_code}"))
+            .send()
+            .await
+            .expect("get expired booking");
+        assert_eq!(status_resp.status(), StatusCode::OK);
+        let status_body: Value = status_resp.json().await.expect("valid json");
+        assert_eq!(status_body["booking"]["status"], "expired");
+        assert_eq!(status_body["payment"]["status"], "expire");
+        assert!(status_body["payment"]["qr_url"].is_null());
+        assert!(status_body["payment"]["qr_string"].is_null());
+
+        // Slot 09:00-11:00 is now available and can be booked again.
+        let _rebooked = create_booking_via_api(&client, addr, &date_str, 9).await;
 
         server.abort();
         midtrans_handle.abort();

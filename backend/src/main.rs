@@ -2,6 +2,7 @@ mod config;
 mod db;
 mod error;
 mod integrations;
+mod jobs;
 mod models;
 mod routes;
 mod services;
@@ -56,6 +57,9 @@ async fn main() -> anyhow::Result<()> {
         .context("Failed to run database migrations")?;
 
     let port = config.backend_port;
+    let mut scheduler = jobs::start_scheduler(pool.clone())
+        .await
+        .context("Failed to start background job scheduler")?;
     let state = AppState::new(pool, config)?;
     let app = routes::router(state)?;
 
@@ -64,9 +68,15 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("Failed to bind TCP listener on port {port}"))?;
 
     tracing::info!("Backend listening on http://0.0.0.0:{port}");
-    axum::serve(listener, app)
+    let serve_result = axum::serve(listener, app)
         .await
-        .context("HTTP server terminated with error")?;
+        .context("HTTP server terminated with error");
+
+    if let Err(err) = scheduler.shutdown().await {
+        tracing::warn!(error = ?err, "Failed to shut down background job scheduler cleanly");
+    }
+
+    serve_result?;
 
     Ok(())
 }

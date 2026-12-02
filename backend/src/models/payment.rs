@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 /// Payment lifecycle enum matching `payment_status` in `DATABASE.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
@@ -22,6 +23,33 @@ pub struct PaymentRecord {
     pub qr_string: Option<String>,
     pub expires_at: DateTime<Utc>,
     pub paid_at: Option<DateTime<Utc>>,
+}
+
+/// Payment row fields locked with `FOR UPDATE` during Midtrans webhook processing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaymentWebhookRow {
+    pub id: Uuid,
+    pub booking_id: Uuid,
+    pub midtrans_order_id: String,
+    pub gross_amount: i32,
+    pub status: PaymentStatus,
+}
+
+/// Core fields expected from Midtrans Core API HTTP notification JSON.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MidtransNotificationPayload {
+    pub order_id: String,
+    pub status_code: String,
+    pub gross_amount: String,
+    pub transaction_status: String,
+    pub transaction_id: Option<String>,
+    pub signature_key: Option<String>,
+}
+
+/// Standard acknowledgment returned for `POST /api/payments/midtrans/notification`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WebhookAckResponse {
+    pub status: &'static str,
 }
 
 /// Public payment payload returned in `POST /api/bookings` and `GET /api/bookings/{code}`.

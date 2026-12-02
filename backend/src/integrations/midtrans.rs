@@ -1,6 +1,7 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha512};
 
 use crate::config::Config;
 use crate::error::AppError;
@@ -109,6 +110,40 @@ pub fn base_url_for(is_production: bool) -> &'static str {
     } else {
         SANDBOX_BASE_URL
     }
+}
+
+/// Verify Midtrans HTTP notification `signature_key = SHA512(order_id + status_code + gross_amount + server_key)`.
+pub fn verify_webhook_signature(
+    order_id: &str,
+    status_code: &str,
+    gross_amount: &str,
+    signature_key: &str,
+    server_key: &str,
+) -> bool {
+    if server_key.trim().is_empty() || signature_key.trim().is_empty() {
+        return false;
+    }
+
+    let Ok(provided_bytes) = hex::decode(signature_key.trim()) else {
+        return false;
+    };
+
+    let mut hasher = Sha512::new();
+    hasher.update(order_id.as_bytes());
+    hasher.update(status_code.as_bytes());
+    hasher.update(gross_amount.as_bytes());
+    hasher.update(server_key.as_bytes());
+    let expected_bytes = hasher.finalize();
+
+    if provided_bytes.len() != expected_bytes.len() {
+        return false;
+    }
+
+    let mut diff = 0u8;
+    for (expected, provided) in expected_bytes.iter().zip(provided_bytes.iter()) {
+        diff |= expected ^ provided;
+    }
+    diff == 0
 }
 
 impl MidtransClient {
@@ -665,6 +700,62 @@ mod tests {
         assert!(matches!(
             parse_charge_response(reqwest::StatusCode::OK, "<html>502</html>", "BK-ABC1234567"),
             Err(AppError::PaymentProvider(_))
+        ));
+    }
+
+    #[test]
+    fn verify_webhook_signature_validates_sha512_constant_time() {
+        let order_id = "BK-K7M2QX9HTA";
+        let status_code = "200";
+        let gross_amount = "200000.00";
+        let server_key = "SB-Mid-server-mock-key";
+
+        let valid_sig = hex::encode(Sha512::digest(
+            format!("{order_id}{status_code}{gross_amount}{server_key}").as_bytes(),
+        ));
+
+        assert!(verify_webhook_signature(
+            order_id,
+            status_code,
+            gross_amount,
+            &valid_sig,
+            server_key
+        ));
+        assert!(verify_webhook_signature(
+            order_id,
+            status_code,
+            gross_amount,
+            &valid_sig.to_ascii_uppercase(),
+            server_key
+        ));
+
+        assert!(!verify_webhook_signature(
+            order_id,
+            status_code,
+            "100000.00",
+            &valid_sig,
+            server_key
+        ));
+        assert!(!verify_webhook_signature(
+            order_id,
+            status_code,
+            gross_amount,
+            "deadbeef",
+            server_key
+        ));
+        assert!(!verify_webhook_signature(
+            order_id,
+            status_code,
+            gross_amount,
+            "not-valid-hex",
+            server_key
+        ));
+        assert!(!verify_webhook_signature(
+            order_id,
+            status_code,
+            gross_amount,
+            &valid_sig,
+            ""
         ));
     }
 }

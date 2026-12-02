@@ -14,7 +14,7 @@
 | SQLx | 0.8 | Akses PostgreSQL + migrasi |
 | Serde / serde_json | 1.x | Serialisasi JSON |
 | Tower HTTP | 0.6 | CORS, tracing, timeout, kompresi |
-| tokio-cron-scheduler | 0.14 (verifikasi saat install) | Job terjadwal (expire booking, kirim notifikasi) |
+| tokio-cron-scheduler | 0.15 | Job terjadwal (expire booking, kirim notifikasi) |
 
 ### Crate pendukung yang DIIZINKAN
 

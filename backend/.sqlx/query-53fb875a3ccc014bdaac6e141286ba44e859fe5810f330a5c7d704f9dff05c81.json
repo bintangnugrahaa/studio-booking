@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE bookings\n        SET\n            status = 'expired',\n            updated_at = now()\n        WHERE id = $1\n          AND status = 'pending_payment'\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "53fb875a3ccc014bdaac6e141286ba44e859fe5810f330a5c7d704f9dff05c81"
+}

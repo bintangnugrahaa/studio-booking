@@ -460,6 +460,20 @@ pub async fn get_booking_by_code(
     })
 }
 
+/// Expire overdue `pending_payment` bookings (`expires_at < now()`) and their `pending` payments.
+pub async fn expire_overdue_bookings(pool: &PgPool) -> Result<usize, AppError> {
+    let mut tx = pool.begin().await?;
+    let expired_ids = db::bookings::expire_overdue_bookings(&mut *tx).await?;
+    let expired_count = expired_ids.len();
+
+    if !expired_ids.is_empty() {
+        db::payments::expire_for_bookings(&mut *tx, &expired_ids).await?;
+    }
+
+    tx.commit().await?;
+    Ok(expired_count)
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::NaiveDate;

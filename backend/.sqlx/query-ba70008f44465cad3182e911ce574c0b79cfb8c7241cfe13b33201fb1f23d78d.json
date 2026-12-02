@@ -1,0 +1,46 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT\n                b.status::text AS \"booking_status!\",\n                p.status::text AS \"payment_status!\",\n                p.midtrans_transaction_id,\n                p.paid_at,\n                p.raw_notification\n            FROM bookings b\n            INNER JOIN payments p ON p.booking_id = b.id\n            WHERE b.code = $1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "booking_status!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "payment_status!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "midtrans_transaction_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "paid_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 4,
+        "name": "raw_notification",
+        "type_info": "Jsonb"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "ba70008f44465cad3182e911ce574c0b79cfb8c7241cfe13b33201fb1f23d78d"
+}

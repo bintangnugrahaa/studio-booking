@@ -1,0 +1,59 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            id,\n            booking_id,\n            midtrans_order_id,\n            gross_amount,\n            status AS \"status: PaymentStatus\"\n        FROM payments\n        WHERE midtrans_order_id = $1\n        FOR UPDATE\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "booking_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "midtrans_order_id",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "gross_amount",
+        "type_info": "Int4"
+      },
+      {
+        "ordinal": 4,
+        "name": "status: PaymentStatus",
+        "type_info": {
+          "Custom": {
+            "name": "payment_status",
+            "kind": {
+              "Enum": [
+                "pending",
+                "settlement",
+                "expire",
+                "cancel",
+                "deny"
+              ]
+            }
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "2f3e67889c9c9d94b757c44d3940a139b68cd028be30d9d312161c8c68e264ae"
+}
