@@ -107,10 +107,11 @@ studio-booking/
         │   ├── bookings.ts
         │   └── admin.ts
         ├── types/                  # tipe TS sesuai API.md
-        ├── hooks/                  # useAvailability, useBooking, ...
+        ├── hooks/                  # useStudio, useAvailability, useBooking, ...
         ├── lib/
         │   ├── utils.ts            # cn() dari shadcn
-        │   └── format.ts           # format Rupiah, tanggal WIB
+        │   ├── format.ts           # format Rupiah, tanggal WIB
+        │   └── slots.ts            # helper validasi rentang slot berurutan
         ├── components/
         │   ├── ui/                 # komponen shadcn (hasil `shadcn add`)
         │   ├── SlotGrid.tsx

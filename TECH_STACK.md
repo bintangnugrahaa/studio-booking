@@ -51,6 +51,7 @@ Selain daftar ini: **tanya dulu.** (Tidak ada ORM lain, tidak ada crate JWT/auth
 | `react-hook-form`, `zod`, `@hookform/resolvers` | Form & validasi |
 | `clsx`, `tailwind-merge`, `class-variance-authority` (atau `cn`, `radix-ui`, `tw-animate-css` bawaan `shadcn@latest`) | Utilitas class & primitif UI (dibawa shadcn) |
 | `sonner` | Toast notifikasi (dibawa komponen `sonner` shadcn; tema fixed `light` tanpa `next-themes`) |
+| `react-day-picker` (+ `date-fns` bawaan komponen `calendar` `shadcn@latest`) | Pemilih tanggal `Calendar` shadcn (kode aplikasi tetap memakai `Intl.DateTimeFormat`, tidak mengimpor `date-fns` langsung) |
 
 Tidak dipakai: Redux/Zustand, axios, moment/dayjs/date-fns (pakai `Intl.DateTimeFormat`), CSS-in-JS, UI library lain (MUI, Chakra, Ant).
 
