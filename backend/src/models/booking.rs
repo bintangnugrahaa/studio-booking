@@ -15,6 +15,19 @@ pub enum BookingStatus {
     Cancelled,
 }
 
+impl BookingStatus {
+    /// Parse a canonical `booking_status` query parameter value.
+    pub fn from_str_strict(raw: &str) -> Option<Self> {
+        match raw {
+            "pending_payment" => Some(Self::PendingPayment),
+            "confirmed" => Some(Self::Confirmed),
+            "expired" => Some(Self::Expired),
+            "cancelled" => Some(Self::Cancelled),
+            _ => None,
+        }
+    }
+}
+
 /// Incoming JSON payload for `POST /api/bookings`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateBookingRequest {

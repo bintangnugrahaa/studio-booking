@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE bookings\n            SET notes = 'Bawa 3 orang'\n            WHERE id = $1\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5e492669c6bef39879cef0830dd265f0e851bf73c42a2142d4fe15065370cdd8"
+}

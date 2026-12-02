@@ -1,8 +1,16 @@
+pub mod admin;
 pub mod availability;
 pub mod booking;
 pub mod notification;
 pub mod payment;
 pub mod studio;
+
+pub use admin::{
+    AdminBookingDetailItem, AdminBookingDetailResponse, AdminBookingListItem,
+    AdminBookingListResponse, AdminNotificationItem, AdminPaymentDetailItem, BlockedSlotItem,
+    BlockedSlotListResponse, CancelBookingRequest, CancelBookingResponse, CancelledBookingItem,
+    CreateBlockedSlotRequest,
+};
 
 pub use availability::{AvailabilityResponse, AvailabilitySlot, TimeRange};
 pub use booking::{

@@ -3,7 +3,7 @@ use serde_json::Value;
 use sqlx::PgExecutor;
 use uuid::Uuid;
 
-use crate::models::{PaymentRecord, PaymentStatus, PaymentWebhookRow};
+use crate::models::{AdminPaymentDetailItem, PaymentRecord, PaymentStatus, PaymentWebhookRow};
 
 /// Parameters required to insert a new `pending` payment row after Midtrans charge succeeds.
 pub struct NewPaymentParams<'a> {
@@ -69,6 +69,30 @@ pub async fn find_latest_by_booking_id<'e, E: PgExecutor<'e>>(
             qr_url,
             qr_string,
             expires_at,
+            paid_at
+        FROM payments
+        WHERE booking_id = $1
+        ORDER BY created_at DESC
+        LIMIT 1
+        "#,
+        booking_id,
+    )
+    .fetch_optional(executor)
+    .await
+}
+
+/// Fetch the latest payment summary for the admin booking detail endpoint.
+pub async fn find_admin_detail_by_booking_id<'e, E: PgExecutor<'e>>(
+    executor: E,
+    booking_id: Uuid,
+) -> Result<Option<AdminPaymentDetailItem>, sqlx::Error> {
+    sqlx::query_as!(
+        AdminPaymentDetailItem,
+        r#"
+        SELECT
+            status AS "status: PaymentStatus",
+            gross_amount,
+            midtrans_order_id,
             paid_at
         FROM payments
         WHERE booking_id = $1

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE notifications\n            SET status = 'sent', attempts = 1, sent_at = now()\n            WHERE booking_id = $1\n              AND type = 'booking_confirmed'\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5faccdc61524f0124443e669692db80b45bca725d5f0f72325e6de36c99cd0a4"
+}

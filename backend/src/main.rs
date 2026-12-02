@@ -3,6 +3,7 @@ mod db;
 mod error;
 mod integrations;
 mod jobs;
+mod middleware;
 mod models;
 mod routes;
 mod services;

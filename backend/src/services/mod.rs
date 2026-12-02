@@ -1,3 +1,4 @@
+pub mod admin;
 pub mod availability;
 pub mod booking;
 pub mod notification;

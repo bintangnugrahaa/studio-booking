@@ -3,7 +3,8 @@ use sqlx::PgExecutor;
 use uuid::Uuid;
 
 use crate::models::{
-    BookingStatus, NotificationChannel, NotificationDueRow, NotificationStatus, NotificationType,
+    AdminNotificationItem, BookingStatus, NotificationChannel, NotificationDueRow,
+    NotificationStatus, NotificationType,
 };
 
 /// Row parameters for inserting a scheduled notification.
@@ -183,8 +184,32 @@ pub async fn mark_skipped_failed<'e, E: PgExecutor<'e>>(
     Ok(result.rows_affected())
 }
 
+/// List notifications for a booking ordered chronologically for admin inspection.
+pub async fn list_by_booking_id<'e, E: PgExecutor<'e>>(
+    executor: E,
+    booking_id: Uuid,
+) -> Result<Vec<AdminNotificationItem>, sqlx::Error> {
+    sqlx::query_as!(
+        AdminNotificationItem,
+        r#"
+        SELECT
+            channel AS "channel: NotificationChannel",
+            type AS "notification_type: NotificationType",
+            status AS "status: NotificationStatus",
+            scheduled_at,
+            sent_at,
+            attempts
+        FROM notifications
+        WHERE booking_id = $1
+        ORDER BY scheduled_at ASC, created_at ASC, channel ASC
+        "#,
+        booking_id,
+    )
+    .fetch_all(executor)
+    .await
+}
+
 /// Cancel all remaining `pending` notifications for a booking (used when admin cancels a booking).
-#[allow(dead_code)] // Invoked by admin booking cancellation endpoint (T6-03) and tested in T4-06.
 pub async fn cancel_pending_for_booking<'e, E: PgExecutor<'e>>(
     executor: E,
     booking_id: Uuid,

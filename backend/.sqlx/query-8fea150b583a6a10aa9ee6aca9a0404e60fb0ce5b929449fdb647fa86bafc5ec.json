@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT\n                type::text AS \"kind!\",\n                status::text AS \"status!\"\n            FROM notifications\n            WHERE booking_id = $1\n            ORDER BY type, channel\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "status!",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "8fea150b583a6a10aa9ee6aca9a0404e60fb0ce5b929449fdb647fa86bafc5ec"
+}

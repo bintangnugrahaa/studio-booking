@@ -2,14 +2,16 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::http::{HeaderValue, Method, StatusCode, header};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use tower_http::cors::CorsLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::{DefaultMakeSpan, DefaultOnResponse, TraceLayer};
 use tracing::Level;
 
+use crate::middleware::admin_auth::require_admin_auth;
 use crate::state::AppState;
 
+pub mod admin;
 pub mod availability;
 pub mod bookings;
 pub mod health;
@@ -38,6 +40,20 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         .make_span_with(DefaultMakeSpan::new().level(Level::INFO))
         .on_response(DefaultOnResponse::new().level(Level::INFO));
 
+    let admin_routes = Router::new()
+        .route("/bookings", get(admin::list_bookings))
+        .route("/bookings/{id}", get(admin::get_booking_detail))
+        .route("/bookings/{id}/cancel", post(admin::cancel_booking))
+        .route(
+            "/blocked-slots",
+            get(admin::list_blocked_slots).post(admin::create_blocked_slot),
+        )
+        .route("/blocked-slots/{id}", delete(admin::delete_blocked_slot))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            require_admin_auth,
+        ));
+
     Ok(Router::new()
         .route("/api/health", get(health::health))
         .route("/api/studio", get(studio::get_studio))
@@ -48,6 +64,7 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
             "/api/payments/midtrans/notification",
             post(payments::midtrans_notification),
         )
+        .nest("/api/admin", admin_routes)
         .with_state(state)
         .layer(timeout)
         .layer(trace)
@@ -1819,5 +1836,794 @@ mod tests {
         assert_eq!(status, "confirmed");
 
         server.abort();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn admin_endpoints_require_valid_bearer_token_and_leave_public_routes_open(pool: PgPool) {
+        let (addr, server) = spawn_test_server(pool).await;
+        let client = reqwest::Client::new();
+        let dummy_id = uuid::Uuid::new_v4();
+
+        // 1. All admin endpoints reject missing, malformed, or wrong Bearer tokens with 401 UNAUTHORIZED.
+        let admin_requests = [
+            (
+                reqwest::Method::GET,
+                format!("http://{addr}/api/admin/bookings"),
+            ),
+            (
+                reqwest::Method::GET,
+                format!("http://{addr}/api/admin/bookings/{dummy_id}"),
+            ),
+            (
+                reqwest::Method::POST,
+                format!("http://{addr}/api/admin/bookings/{dummy_id}/cancel"),
+            ),
+            (
+                reqwest::Method::GET,
+                format!("http://{addr}/api/admin/blocked-slots"),
+            ),
+            (
+                reqwest::Method::POST,
+                format!("http://{addr}/api/admin/blocked-slots"),
+            ),
+            (
+                reqwest::Method::DELETE,
+                format!("http://{addr}/api/admin/blocked-slots/{dummy_id}"),
+            ),
+        ];
+
+        for (method, url) in admin_requests {
+            for auth_header in [
+                None,
+                Some("Basic dGVzdDp0ZXN0"),
+                Some("bearer test-admin-token"),
+                Some("Bearer "),
+                Some("Bearer wrong-token"),
+                Some("Bearer test-admin-tokeN"),
+                Some("Bearer test-admin-token-longer"),
+            ] {
+                let mut req = client.request(method.clone(), &url);
+                if let Some(header_val) = auth_header {
+                    req = req.header(reqwest::header::AUTHORIZATION, header_val);
+                }
+                let resp = req
+                    .send()
+                    .await
+                    .expect("admin auth request should complete");
+                assert_eq!(
+                    resp.status(),
+                    StatusCode::UNAUTHORIZED,
+                    "expected 401 for {method} {url} with auth={auth_header:?}"
+                );
+                let body: Value = resp.json().await.expect("error json");
+                assert_eq!(body["error"]["code"], "UNAUTHORIZED");
+            }
+        }
+
+        // 2. Public endpoints continue to work without Authorization header.
+        let health = client
+            .get(format!("http://{addr}/api/health"))
+            .send()
+            .await
+            .expect("health should succeed");
+        assert_eq!(health.status(), StatusCode::OK);
+
+        let studio = client
+            .get(format!("http://{addr}/api/studio"))
+            .send()
+            .await
+            .expect("studio should succeed");
+        assert_eq!(studio.status(), StatusCode::OK);
+
+        // 3. CORS preflight OPTIONS for admin routes succeeds without Authorization header.
+        let preflight = client
+            .request(
+                reqwest::Method::OPTIONS,
+                format!("http://{addr}/api/admin/bookings"),
+            )
+            .header("Origin", "http://localhost:5173")
+            .header("Access-Control-Request-Method", "GET")
+            .header(
+                "Access-Control-Request-Headers",
+                "authorization,content-type",
+            )
+            .send()
+            .await
+            .expect("preflight should succeed");
+        assert!(preflight.status().is_success());
+
+        // 4. Valid Bearer token is accepted.
+        let authorized = client
+            .get(format!("http://{addr}/api/admin/bookings"))
+            .bearer_auth(&test_config().admin_token)
+            .send()
+            .await
+            .expect("authorized request should succeed");
+        assert_eq!(authorized.status(), StatusCode::OK);
+
+        server.abort();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn admin_list_and_detail_bookings_support_filtering_pagination_and_exact_contract(
+        pool: PgPool,
+    ) {
+        let day1 = time::today_wib(Utc::now()) + Duration::days(2);
+        let day2 = day1 + Duration::days(1);
+        let day1_str = day1.format("%Y-%m-%d").to_string();
+
+        insert_test_booking(&pool, "ADMCONF001", day1, 9, 11, "confirmed").await;
+        insert_test_booking(&pool, "ADMCONF002", day1, 13, 15, "confirmed").await;
+        insert_test_booking(&pool, "ADMPEND001", day1, 16, 17, "pending_payment").await;
+        insert_test_booking(&pool, "ADMCANC001", day2, 10, 12, "cancelled").await;
+
+        let conf1_id = sqlx::query_scalar!(r#"SELECT id FROM bookings WHERE code = 'ADMCONF001'"#)
+            .fetch_one(&pool)
+            .await
+            .expect("conf1 id");
+        let canc1_id = sqlx::query_scalar!(r#"SELECT id FROM bookings WHERE code = 'ADMCANC001'"#)
+            .fetch_one(&pool)
+            .await
+            .expect("canc1 id");
+
+        let paid_date = day1 - Duration::days(2);
+        let paid_date_str = paid_date.format("%Y-%m-%d").to_string();
+        let paid_at = time::wib_date_hour_to_utc(paid_date, 8).expect("valid paid_at");
+        sqlx::query!(
+            r#"
+            UPDATE bookings
+            SET notes = 'Bawa 3 orang'
+            WHERE id = $1
+            "#,
+            conf1_id
+        )
+        .execute(&pool)
+        .await
+        .expect("set notes");
+
+        sqlx::query!(
+            r#"
+            INSERT INTO payments (
+                booking_id, midtrans_order_id, gross_amount, status, expires_at, paid_at
+            )
+            VALUES ($1, 'BK-ADMCONF001', 200000, 'settlement', now() + interval '15 minutes', $2)
+            "#,
+            conf1_id,
+            paid_at,
+        )
+        .execute(&pool)
+        .await
+        .expect("insert settled payment");
+
+        let sent_at = paid_at + Duration::seconds(10);
+        let reminder_h1_at = time::wib_date_hour_to_utc(day1 - Duration::days(1), 9).expect("h1");
+        sqlx::query!(
+            r#"
+            INSERT INTO notifications (
+                booking_id, channel, type, recipient, scheduled_at, status, attempts, sent_at
+            )
+            VALUES
+                ($1, 'whatsapp', 'booking_confirmed', '6281234567890', $2, 'sent', 1, $3),
+                ($1, 'email', 'reminder_h1', 'budi@example.com', $4, 'pending', 0, NULL)
+            "#,
+            conf1_id,
+            paid_at,
+            sent_at,
+            reminder_h1_at,
+        )
+        .execute(&pool)
+        .await
+        .expect("insert notifications");
+
+        let (addr, server) = spawn_test_server(pool).await;
+        let client = reqwest::Client::new();
+        let token = test_config().admin_token;
+
+        // 1. Default unfiltered list ordered by start_at DESC.
+        let all_resp = client
+            .get(format!("http://{addr}/api/admin/bookings"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .expect("list all bookings");
+        assert_eq!(all_resp.status(), StatusCode::OK);
+        let all_body: Value = all_resp.json().await.expect("valid json");
+        assert_eq!(all_body["page"], 1);
+        assert_eq!(all_body["per_page"], 20);
+        assert_eq!(all_body["total"], 4);
+
+        let all_codes: Vec<&str> = all_body["items"]
+            .as_array()
+            .expect("items array")
+            .iter()
+            .map(|item| item["code"].as_str().expect("code"))
+            .collect();
+        assert_eq!(
+            all_codes,
+            vec!["ADMCANC001", "ADMPEND001", "ADMCONF002", "ADMCONF001"]
+        );
+
+        let first_item = all_body["items"][0].as_object().expect("item object");
+        assert!(first_item.contains_key("customer_phone"));
+        assert!(first_item.contains_key("customer_email"));
+        assert!(first_item.contains_key("created_at"));
+        assert!(!first_item.contains_key("notes"));
+
+        // 2. Filter by date + status + pagination (including empty trailing page).
+        let page1_resp = client
+            .get(format!(
+                "http://{addr}/api/admin/bookings?date={day1_str}&status=confirmed&page=1&per_page=1"
+            ))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .expect("filtered page 1");
+        assert_eq!(page1_resp.status(), StatusCode::OK);
+        let page1_body: Value = page1_resp.json().await.expect("valid json");
+        assert_eq!(page1_body["page"], 1);
+        assert_eq!(page1_body["per_page"], 1);
+        assert_eq!(page1_body["total"], 2);
+        assert_eq!(page1_body["items"].as_array().expect("items").len(), 1);
+        assert_eq!(page1_body["items"][0]["code"], "ADMCONF002");
+
+        let page2_resp = client
+            .get(format!(
+                "http://{addr}/api/admin/bookings?date={day1_str}&status=confirmed&page=2&per_page=1"
+            ))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .expect("filtered page 2");
+        assert_eq!(page2_resp.status(), StatusCode::OK);
+        let page2_body: Value = page2_resp.json().await.expect("valid json");
+        assert_eq!(page2_body["page"], 2);
+        assert_eq!(page2_body["total"], 2);
+        assert_eq!(page2_body["items"][0]["code"], "ADMCONF001");
+
+        let page3_resp = client
+            .get(format!(
+                "http://{addr}/api/admin/bookings?date={day1_str}&status=confirmed&page=3&per_page=1"
+            ))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .expect("filtered page 3");
+        assert_eq!(page3_resp.status(), StatusCode::OK);
+        let page3_body: Value = page3_resp.json().await.expect("valid json");
+        assert_eq!(page3_body["total"], 2);
+        assert_eq!(page3_body["items"].as_array().expect("items").len(), 0);
+
+        // 3. Invalid filter/pagination parameters -> 400 VALIDATION_ERROR.
+        let invalid_query = client
+            .get(format!(
+                "http://{addr}/api/admin/bookings?date=bad-date&status=invalid&page=0&per_page=200"
+            ))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .expect("invalid query request");
+        assert_eq!(invalid_query.status(), StatusCode::BAD_REQUEST);
+        let invalid_body: Value = invalid_query.json().await.expect("valid json");
+        assert_eq!(invalid_body["error"]["code"], "VALIDATION_ERROR");
+        let fields = invalid_body["error"]["details"]["fields"]
+            .as_object()
+            .expect("fields object");
+        assert!(fields.contains_key("date"));
+        assert!(fields.contains_key("status"));
+        assert!(fields.contains_key("page"));
+        assert!(fields.contains_key("per_page"));
+
+        // 4. GET /api/admin/bookings/{id} returns booking + payment + notifications in WIB.
+        let detail_resp = client
+            .get(format!("http://{addr}/api/admin/bookings/{conf1_id}"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .expect("get booking detail");
+        assert_eq!(detail_resp.status(), StatusCode::OK);
+        let detail_body: Value = detail_resp.json().await.expect("valid json");
+        assert_eq!(detail_body["booking"]["id"], conf1_id.to_string());
+        assert_eq!(detail_body["booking"]["code"], "ADMCONF001");
+        assert_eq!(detail_body["booking"]["status"], "confirmed");
+        assert_eq!(
+            detail_body["booking"]["start_at"],
+            format!("{day1_str}T09:00:00+07:00")
+        );
+        assert_eq!(
+            detail_body["booking"]["end_at"],
+            format!("{day1_str}T11:00:00+07:00")
+        );
+        assert_eq!(detail_body["booking"]["notes"], "Bawa 3 orang");
+        assert!(detail_body["booking"]["cancelled_at"].is_null());
+        assert!(detail_body["booking"]["cancel_reason"].is_null());
+
+        assert_eq!(detail_body["payment"]["status"], "settlement");
+        assert_eq!(detail_body["payment"]["gross_amount"], 200_000);
+        assert_eq!(detail_body["payment"]["midtrans_order_id"], "BK-ADMCONF001");
+        assert_eq!(
+            detail_body["payment"]["paid_at"],
+            format!("{paid_date_str}T08:00:00+07:00")
+        );
+
+        let notifications = detail_body["notifications"]
+            .as_array()
+            .expect("notifications array");
+        assert_eq!(notifications.len(), 2);
+        assert_eq!(notifications[0]["channel"], "whatsapp");
+        assert_eq!(notifications[0]["type"], "booking_confirmed");
+        assert_eq!(notifications[0]["status"], "sent");
+        assert_eq!(notifications[0]["attempts"], 1);
+        assert_eq!(notifications[1]["channel"], "email");
+        assert_eq!(notifications[1]["type"], "reminder_h1");
+        assert_eq!(notifications[1]["status"], "pending");
+        assert!(notifications[1]["sent_at"].is_null());
+
+        // Booking without payment row -> payment: null, notifications: [].
+        let no_payment_resp = client
+            .get(format!("http://{addr}/api/admin/bookings/{canc1_id}"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .expect("get booking without payment");
+        assert_eq!(no_payment_resp.status(), StatusCode::OK);
+        let no_payment_body: Value = no_payment_resp.json().await.expect("valid json");
+        assert!(no_payment_body["payment"].is_null());
+        assert_eq!(no_payment_body["notifications"], json!([]));
+
+        // Missing or malformed ID -> 404 NOT_FOUND.
+        for bad_id in [uuid::Uuid::new_v4().to_string(), "not-a-uuid".to_string()] {
+            let missing = client
+                .get(format!("http://{addr}/api/admin/bookings/{bad_id}"))
+                .bearer_auth(&token)
+                .send()
+                .await
+                .expect("missing detail request");
+            assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+            let missing_body: Value = missing.json().await.expect("valid json");
+            assert_eq!(missing_body["error"]["code"], "NOT_FOUND");
+        }
+
+        server.abort();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn admin_cancel_booking_updates_status_aborts_pending_notifications_and_frees_slot(
+        pool: PgPool,
+    ) {
+        let target_date = time::today_wib(Utc::now()) + Duration::days(3);
+        let date_str = target_date.format("%Y-%m-%d").to_string();
+        let (midtrans_url, _, midtrans_handle) = spawn_mock_midtrans_ok().await;
+        let (addr, server) = spawn_test_server_with_midtrans(pool.clone(), &midtrans_url).await;
+        let client = reqwest::Client::new();
+        let token = test_config().admin_token;
+        let server_key = test_config().midtrans_server_key;
+
+        // 1. Create and confirm a booking so notifications (confirmation + H-1 + 2h) are scheduled.
+        let confirmed_code = create_booking_via_api(&client, addr, &date_str, 9).await;
+        let order_id = format!("BK-{confirmed_code}");
+        let sig = sign_midtrans_webhook(&order_id, "200", "200000.00", &server_key);
+        let settle_resp = client
+            .post(format!("http://{addr}/api/payments/midtrans/notification"))
+            .json(&json!({
+                "order_id": order_id,
+                "status_code": "200",
+                "gross_amount": "200000.00",
+                "transaction_status": "settlement",
+                "signature_key": sig
+            }))
+            .send()
+            .await
+            .expect("settlement webhook");
+        assert_eq!(settle_resp.status(), StatusCode::OK);
+
+        let confirmed_id =
+            sqlx::query_scalar!(r#"SELECT id FROM bookings WHERE code = $1"#, confirmed_code)
+                .fetch_one(&pool)
+                .await
+                .expect("confirmed id");
+
+        // Mark confirmation notifications as already sent, leaving reminders pending.
+        sqlx::query!(
+            r#"
+            UPDATE notifications
+            SET status = 'sent', attempts = 1, sent_at = now()
+            WHERE booking_id = $1
+              AND type = 'booking_confirmed'
+            "#,
+            confirmed_id
+        )
+        .execute(&pool)
+        .await
+        .expect("mark confirmation sent");
+
+        // 2. Cancel confirmed booking as admin.
+        let cancel_resp = client
+            .post(format!(
+                "http://{addr}/api/admin/bookings/{confirmed_id}/cancel"
+            ))
+            .bearer_auth(&token)
+            .json(&json!({ "reason": "Studio dipakai acara internal" }))
+            .send()
+            .await
+            .expect("cancel confirmed booking");
+        assert_eq!(cancel_resp.status(), StatusCode::OK);
+        let cancel_body: Value = cancel_resp.json().await.expect("valid json");
+        assert_eq!(cancel_body["booking"]["id"], confirmed_id.to_string());
+        assert_eq!(cancel_body["booking"]["status"], "cancelled");
+        let cancelled_at_str = cancel_body["booking"]["cancelled_at"]
+            .as_str()
+            .expect("cancelled_at string");
+        assert!(cancelled_at_str.ends_with("+07:00"));
+
+        // Verify booking row, untouched settlement payment (no auto-refund), and notification states.
+        let db_state = sqlx::query!(
+            r#"
+            SELECT
+                b.status::text AS "booking_status!",
+                b.cancel_reason,
+                b.cancelled_at,
+                p.status::text AS "payment_status!"
+            FROM bookings b
+            INNER JOIN payments p ON p.booking_id = b.id
+            WHERE b.id = $1
+            "#,
+            confirmed_id
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("db state after cancel");
+        assert_eq!(db_state.booking_status, "cancelled");
+        assert_eq!(
+            db_state.cancel_reason.as_deref(),
+            Some("Studio dipakai acara internal")
+        );
+        assert!(db_state.cancelled_at.is_some());
+        assert_eq!(db_state.payment_status, "settlement");
+
+        let notif_rows = sqlx::query!(
+            r#"
+            SELECT
+                type::text AS "kind!",
+                status::text AS "status!"
+            FROM notifications
+            WHERE booking_id = $1
+            ORDER BY type, channel
+            "#,
+            confirmed_id
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("notification rows");
+        assert_eq!(notif_rows.len(), 6);
+        for row in notif_rows {
+            if row.kind == "booking_confirmed" {
+                assert_eq!(row.status, "sent");
+            } else {
+                assert_eq!(row.status, "failed");
+            }
+        }
+
+        // Even if pending reminders were due, dispatcher picks nothing because they were cancelled.
+        let pending_count = sqlx::query_scalar!(
+            r#"
+            SELECT COUNT(*) AS "count!"
+            FROM notifications
+            WHERE booking_id = $1 AND status = 'pending'
+            "#,
+            confirmed_id
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("pending count");
+        assert_eq!(pending_count, 0);
+
+        // 3. Slot 09:00-11:00 is free again and can be rebooked.
+        let _rebooked_code = create_booking_via_api(&client, addr, &date_str, 9).await;
+
+        // 4. Cancelling the same already-cancelled booking again returns 409 INVALID_STATE.
+        let repeat_cancel = client
+            .post(format!(
+                "http://{addr}/api/admin/bookings/{confirmed_id}/cancel"
+            ))
+            .bearer_auth(&token)
+            .json(&json!({}))
+            .send()
+            .await
+            .expect("repeat cancel");
+        assert_eq!(repeat_cancel.status(), StatusCode::CONFLICT);
+        let repeat_body: Value = repeat_cancel.json().await.expect("valid json");
+        assert_eq!(repeat_body["error"]["code"], "INVALID_STATE");
+
+        // 5. Cancelling an expired booking returns 409 INVALID_STATE.
+        insert_test_booking(&pool, "ADMEXPRD01", target_date, 14, 15, "expired").await;
+        let expired_id =
+            sqlx::query_scalar!(r#"SELECT id FROM bookings WHERE code = 'ADMEXPRD01'"#)
+                .fetch_one(&pool)
+                .await
+                .expect("expired id");
+        let expired_cancel = client
+            .post(format!(
+                "http://{addr}/api/admin/bookings/{expired_id}/cancel"
+            ))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .expect("expired cancel");
+        assert_eq!(expired_cancel.status(), StatusCode::CONFLICT);
+        let expired_body: Value = expired_cancel.json().await.expect("valid json");
+        assert_eq!(expired_body["error"]["code"], "INVALID_STATE");
+
+        // 6. Cancelling a pending_payment booking with no body succeeds and opens slot.
+        let pending_code = create_booking_via_api(&client, addr, &date_str, 16).await;
+        let pending_id =
+            sqlx::query_scalar!(r#"SELECT id FROM bookings WHERE code = $1"#, pending_code)
+                .fetch_one(&pool)
+                .await
+                .expect("pending id");
+        let pending_cancel = client
+            .post(format!(
+                "http://{addr}/api/admin/bookings/{pending_id}/cancel"
+            ))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .expect("pending cancel");
+        assert_eq!(pending_cancel.status(), StatusCode::OK);
+        let _rebooked_16 = create_booking_via_api(&client, addr, &date_str, 16).await;
+
+        // 7. Overlong reason (>200 chars) -> 400 VALIDATION_ERROR; unknown ID -> 404 NOT_FOUND.
+        let too_long_reason = client
+            .post(format!(
+                "http://{addr}/api/admin/bookings/{pending_id}/cancel"
+            ))
+            .bearer_auth(&token)
+            .json(&json!({ "reason": "x".repeat(201) }))
+            .send()
+            .await
+            .expect("too long reason");
+        assert_eq!(too_long_reason.status(), StatusCode::BAD_REQUEST);
+        let too_long_body: Value = too_long_reason.json().await.expect("valid json");
+        assert_eq!(too_long_body["error"]["code"], "VALIDATION_ERROR");
+
+        let unknown_cancel = client
+            .post(format!(
+                "http://{addr}/api/admin/bookings/{}/cancel",
+                uuid::Uuid::new_v4()
+            ))
+            .bearer_auth(&token)
+            .json(&json!({}))
+            .send()
+            .await
+            .expect("unknown cancel");
+        assert_eq!(unknown_cancel.status(), StatusCode::NOT_FOUND);
+
+        server.abort();
+        midtrans_handle.abort();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn admin_blocked_slots_crud_updates_availability_and_rejects_overlaps(pool: PgPool) {
+        let target_date = time::today_wib(Utc::now()) + Duration::days(5);
+        let next_date = target_date + Duration::days(1);
+        let date_str = target_date.format("%Y-%m-%d").to_string();
+        let next_date_str = next_date.format("%Y-%m-%d").to_string();
+
+        // Active bookings (confirmed + pending_payment) and inactive bookings (expired + cancelled).
+        insert_test_booking(&pool, "BLKCONF001", target_date, 9, 10, "confirmed").await;
+        insert_test_booking(&pool, "BLKPEND001", target_date, 15, 16, "pending_payment").await;
+        insert_test_booking(&pool, "BLKEXPR001", target_date, 17, 18, "expired").await;
+        insert_test_booking(&pool, "BLKCANC001", target_date, 18, 19, "cancelled").await;
+
+        let (midtrans_url, _, midtrans_handle) = spawn_mock_midtrans_ok().await;
+        let (addr, server) = spawn_test_server_with_midtrans(pool.clone(), &midtrans_url).await;
+        let client = reqwest::Client::new();
+        let token = test_config().admin_token;
+
+        // 1. POST /api/admin/blocked-slots creates a block for 11:00-13:00 WIB -> 201 Created.
+        let create_resp = client
+            .post(format!("http://{addr}/api/admin/blocked-slots"))
+            .bearer_auth(&token)
+            .json(&json!({
+                "start_at": format!("{date_str}T11:00:00+07:00"),
+                "end_at": format!("{date_str}T13:00:00+07:00"),
+                "reason": "Maintenance"
+            }))
+            .send()
+            .await
+            .expect("create blocked slot");
+        assert_eq!(create_resp.status(), StatusCode::CREATED);
+        let created_body: Value = create_resp.json().await.expect("valid json");
+        let block_id = created_body["id"].as_str().expect("block id").to_string();
+        assert_eq!(
+            created_body["start_at"],
+            format!("{date_str}T11:00:00+07:00")
+        );
+        assert_eq!(created_body["end_at"], format!("{date_str}T13:00:00+07:00"));
+        assert_eq!(created_body["reason"], "Maintenance");
+
+        // 2. Availability shows 11:00 & 12:00 unavailable while adjacent 10:00 & 13:00 stay available.
+        let avail_before_delete: Value = client
+            .get(format!("http://{addr}/api/availability?date={date_str}"))
+            .send()
+            .await
+            .expect("availability request")
+            .json()
+            .await
+            .expect("valid json");
+        let slots_before = avail_before_delete["slots"].as_array().expect("slots");
+        assert!(slots_before[1]["available"].as_bool().expect("bool")); // 10:00
+        assert!(!slots_before[2]["available"].as_bool().expect("bool")); // 11:00
+        assert!(!slots_before[3]["available"].as_bool().expect("bool")); // 12:00
+        assert!(slots_before[4]["available"].as_bool().expect("bool")); // 13:00
+
+        // 3. Booking overlapping the blocked slot is rejected with 409 SLOT_TAKEN.
+        let booked_over_block = client
+            .post(format!("http://{addr}/api/bookings"))
+            .json(&json!({
+                "start_at": format!("{date_str}T11:00:00+07:00"),
+                "duration_hours": 1,
+                "customer_name": "Budi Santoso",
+                "customer_phone": "081234567890",
+                "customer_email": "budi@example.com"
+            }))
+            .send()
+            .await
+            .expect("book over blocked slot");
+        assert_eq!(booked_over_block.status(), StatusCode::CONFLICT);
+        let booked_err: Value = booked_over_block.json().await.expect("valid json");
+        assert_eq!(booked_err["error"]["code"], "SLOT_TAKEN");
+
+        // 4. Blocking over active confirmed/pending_payment bookings -> 409 SLOT_TAKEN.
+        for hour in [9, 15] {
+            let conflict_resp = client
+                .post(format!("http://{addr}/api/admin/blocked-slots"))
+                .bearer_auth(&token)
+                .json(&json!({
+                    "start_at": format!("{date_str}T{hour:02}:00:00+07:00"),
+                    "end_at": format!("{date_str}T{:02}:00:00+07:00", hour + 1),
+                    "reason": "Should fail"
+                }))
+                .send()
+                .await
+                .expect("overlap active booking");
+            assert_eq!(conflict_resp.status(), StatusCode::CONFLICT);
+            let conflict_body: Value = conflict_resp.json().await.expect("valid json");
+            assert_eq!(conflict_body["error"]["code"], "SLOT_TAKEN");
+        }
+
+        // 5. Blocking over another blocked slot -> 409 SLOT_TAKEN.
+        let block_overlap = client
+            .post(format!("http://{addr}/api/admin/blocked-slots"))
+            .bearer_auth(&token)
+            .json(&json!({
+                "start_at": format!("{date_str}T12:00:00+07:00"),
+                "end_at": format!("{date_str}T14:00:00+07:00"),
+                "reason": "Overlap block"
+            }))
+            .send()
+            .await
+            .expect("overlap block");
+        assert_eq!(block_overlap.status(), StatusCode::CONFLICT);
+        let block_overlap_body: Value = block_overlap.json().await.expect("valid json");
+        assert_eq!(block_overlap_body["error"]["code"], "SLOT_TAKEN");
+
+        // 6. Blocking over expired/cancelled bookings and cross-day boundaries succeeds -> 201 Created.
+        let inactive_and_cross_day = client
+            .post(format!("http://{addr}/api/admin/blocked-slots"))
+            .bearer_auth(&token)
+            .json(&json!({
+                "start_at": format!("{date_str}T17:00:00+07:00"),
+                "end_at": format!("{next_date_str}T09:00:00+07:00"),
+                "reason": "Renovasi malam"
+            }))
+            .send()
+            .await
+            .expect("cross-day block");
+        assert_eq!(inactive_and_cross_day.status(), StatusCode::CREATED);
+
+        // 7. GET /api/admin/blocked-slots returns blocks within [from, to].
+        let list_resp = client
+            .get(format!(
+                "http://{addr}/api/admin/blocked-slots?from={next_date_str}&to={next_date_str}"
+            ))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .expect("list blocked slots for next_date");
+        assert_eq!(list_resp.status(), StatusCode::OK);
+        let list_body: Value = list_resp.json().await.expect("valid json");
+        let items = list_body["items"].as_array().expect("items array");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["reason"], "Renovasi malam");
+
+        let default_list_resp = client
+            .get(format!("http://{addr}/api/admin/blocked-slots"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .expect("list blocked slots default window");
+        assert_eq!(default_list_resp.status(), StatusCode::OK);
+        let default_list_body: Value = default_list_resp.json().await.expect("valid json");
+        assert_eq!(
+            default_list_body["items"].as_array().expect("items").len(),
+            2
+        );
+
+        // 8. Validation errors on POST /api/admin/blocked-slots -> 400 VALIDATION_ERROR.
+        let bad_post = client
+            .post(format!("http://{addr}/api/admin/blocked-slots"))
+            .bearer_auth(&token)
+            .json(&json!({
+                "start_at": format!("{date_str}T14:30:00+07:00"),
+                "end_at": format!("{date_str}T14:00:00+07:00"),
+                "reason": "x".repeat(201)
+            }))
+            .send()
+            .await
+            .expect("invalid blocked slot");
+        assert_eq!(bad_post.status(), StatusCode::BAD_REQUEST);
+
+        // 9. DELETE /api/admin/blocked-slots/{id} returns 204 No Content and restores availability.
+        let delete_resp = client
+            .delete(format!("http://{addr}/api/admin/blocked-slots/{block_id}"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .expect("delete blocked slot");
+        assert_eq!(delete_resp.status(), StatusCode::NO_CONTENT);
+        assert!(delete_resp.bytes().await.expect("empty body").is_empty());
+
+        let delete_again = client
+            .delete(format!("http://{addr}/api/admin/blocked-slots/{block_id}"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .expect("delete missing blocked slot");
+        assert_eq!(delete_again.status(), StatusCode::NOT_FOUND);
+
+        let avail_after_delete: Value = client
+            .get(format!("http://{addr}/api/availability?date={date_str}"))
+            .send()
+            .await
+            .expect("availability after delete")
+            .json()
+            .await
+            .expect("valid json");
+        let slots_after = avail_after_delete["slots"].as_array().expect("slots");
+        assert!(slots_after[2]["available"].as_bool().expect("bool")); // 11:00 restored
+        assert!(slots_after[3]["available"].as_bool().expect("bool")); // 12:00 restored
+
+        // 10. Concurrent booking vs blocked-slot race for 13:00-14:00 -> exactly one wins, one gets 409 SLOT_TAKEN.
+        let booking_fut = client
+            .post(format!("http://{addr}/api/bookings"))
+            .json(&json!({
+                "start_at": format!("{date_str}T13:00:00+07:00"),
+                "duration_hours": 1,
+                "customer_name": "Siti Aminah",
+                "customer_phone": "081299998888",
+                "customer_email": "siti@example.com"
+            }))
+            .send();
+        let block_fut = client
+            .post(format!("http://{addr}/api/admin/blocked-slots"))
+            .bearer_auth(&token)
+            .json(&json!({
+                "start_at": format!("{date_str}T13:00:00+07:00"),
+                "end_at": format!("{date_str}T14:00:00+07:00"),
+                "reason": "Race block"
+            }))
+            .send();
+
+        let (book_res, block_res) = tokio::join!(booking_fut, block_fut);
+        let book_status = book_res.expect("booking race").status();
+        let block_status = block_res.expect("block race").status();
+        assert!(
+            (book_status == StatusCode::CREATED && block_status == StatusCode::CONFLICT)
+                || (book_status == StatusCode::CONFLICT && block_status == StatusCode::CREATED),
+            "expected one 201 and one 409, got booking={book_status}, block={block_status}"
+        );
+
+        server.abort();
+        midtrans_handle.abort();
     }
 }

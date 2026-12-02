@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT\n                b.status::text AS \"booking_status!\",\n                b.cancel_reason,\n                b.cancelled_at,\n                p.status::text AS \"payment_status!\"\n            FROM bookings b\n            INNER JOIN payments p ON p.booking_id = b.id\n            WHERE b.id = $1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "booking_status!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "cancel_reason",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "cancelled_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 3,
+        "name": "payment_status!",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "ef082eb138964557728139856e6f869fc78b9e30a7b0afdc9af60893512eda6e"
+}

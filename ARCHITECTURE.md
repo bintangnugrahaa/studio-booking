@@ -55,8 +55,10 @@ studio-booking/
 │       │   ├── payments.rs         # webhook Midtrans
 │       │   └── admin.rs
 │       ├── middleware/
+│       │   ├── mod.rs
 │       │   └── admin_auth.rs       # cek Bearer ADMIN_TOKEN
 │       ├── services/               # LOGIKA BISNIS (tanpa detail HTTP)
+│       │   ├── admin.rs
 │       │   ├── studio.rs
 │       │   ├── availability.rs
 │       │   ├── booking.rs
@@ -69,6 +71,7 @@ studio-booking/
 │       │   ├── notifications.rs
 │       │   └── blocked_slots.rs
 │       ├── models/                 # struct data + DTO request/response
+│       │   ├── admin.rs
 │       │   ├── studio.rs
 │       │   ├── availability.rs
 │       │   ├── booking.rs

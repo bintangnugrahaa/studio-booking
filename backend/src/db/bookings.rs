@@ -2,7 +2,10 @@ use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
 
-use crate::models::{BookingStateRow, BookingStatus, PublicBookingRecord, TimeRange};
+use crate::models::{
+    AdminBookingDetailItem, AdminBookingListItem, BookingStateRow, BookingStatus,
+    CancelledBookingItem, PublicBookingRecord, TimeRange,
+};
 
 /// Global transaction-scoped advisory lock key for serializing studio slot bookings & blocks.
 const STUDIO_SLOT_LOCK_KEY: i64 = 0x5354_5544_494F_0001;
@@ -260,5 +263,169 @@ pub async fn expire_overdue_bookings<'e, E: PgExecutor<'e>>(
         "#,
     )
     .fetch_all(executor)
+    .await
+}
+
+/// Check whether any active (`pending_payment` or `confirmed`) booking overlaps `[start_at, end_at)`.
+pub async fn has_active_overlap<'e, E: PgExecutor<'e>>(
+    executor: E,
+    start_at: DateTime<Utc>,
+    end_at: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        SELECT EXISTS (
+            SELECT 1
+            FROM bookings
+            WHERE status IN ('pending_payment', 'confirmed')
+              AND tstzrange(start_at, end_at, '[)') && tstzrange($1, $2, '[)')
+        ) AS "occupied!"
+        "#,
+        start_at,
+        end_at,
+    )
+    .fetch_one(executor)
+    .await
+}
+
+/// Count bookings matching optional WIB day bounds and status filter for admin pagination.
+pub async fn count_admin_bookings<'e, E: PgExecutor<'e>>(
+    executor: E,
+    day_start: Option<DateTime<Utc>>,
+    day_end: Option<DateTime<Utc>>,
+    status: Option<BookingStatus>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        SELECT COUNT(*) AS "total!"
+        FROM bookings
+        WHERE ($1::timestamptz IS NULL OR start_at >= $1)
+          AND ($2::timestamptz IS NULL OR start_at < $2)
+          AND ($3::booking_status IS NULL OR status = $3)
+        "#,
+        day_start,
+        day_end,
+        status as Option<BookingStatus>,
+    )
+    .fetch_one(executor)
+    .await
+}
+
+/// List bookings matching optional WIB day bounds and status filter, ordered by `start_at DESC`.
+pub async fn list_admin_bookings<'e, E: PgExecutor<'e>>(
+    executor: E,
+    day_start: Option<DateTime<Utc>>,
+    day_end: Option<DateTime<Utc>>,
+    status: Option<BookingStatus>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<AdminBookingListItem>, sqlx::Error> {
+    sqlx::query_as!(
+        AdminBookingListItem,
+        r#"
+        SELECT
+            id,
+            code,
+            status AS "status: BookingStatus",
+            start_at,
+            end_at,
+            duration_hours,
+            total_amount,
+            customer_name,
+            customer_phone,
+            customer_email,
+            created_at
+        FROM bookings
+        WHERE ($1::timestamptz IS NULL OR start_at >= $1)
+          AND ($2::timestamptz IS NULL OR start_at < $2)
+          AND ($3::booking_status IS NULL OR status = $3)
+        ORDER BY start_at DESC, created_at DESC
+        LIMIT $4 OFFSET $5
+        "#,
+        day_start,
+        day_end,
+        status as Option<BookingStatus>,
+        limit,
+        offset,
+    )
+    .fetch_all(executor)
+    .await
+}
+
+/// Fetch full booking fields by primary key ID for the admin detail view.
+pub async fn find_admin_detail_by_id<'e, E: PgExecutor<'e>>(
+    executor: E,
+    booking_id: Uuid,
+) -> Result<Option<AdminBookingDetailItem>, sqlx::Error> {
+    sqlx::query_as!(
+        AdminBookingDetailItem,
+        r#"
+        SELECT
+            id,
+            code,
+            status AS "status: BookingStatus",
+            start_at,
+            end_at,
+            duration_hours,
+            total_amount,
+            customer_name,
+            customer_phone,
+            customer_email,
+            notes,
+            cancelled_at,
+            cancel_reason,
+            created_at
+        FROM bookings
+        WHERE id = $1
+        "#,
+        booking_id,
+    )
+    .fetch_optional(executor)
+    .await
+}
+
+/// Lock a booking row by ID and return its current status (`FOR UPDATE`).
+pub async fn find_status_for_update<'e, E: PgExecutor<'e>>(
+    executor: E,
+    booking_id: Uuid,
+) -> Result<Option<BookingStatus>, sqlx::Error> {
+    sqlx::query_scalar!(
+        r#"
+        SELECT status AS "status: BookingStatus"
+        FROM bookings
+        WHERE id = $1
+        FOR UPDATE
+        "#,
+        booking_id,
+    )
+    .fetch_optional(executor)
+    .await
+}
+
+/// Cancel a `pending_payment` or `confirmed` booking as admin and return the updated summary.
+pub async fn cancel_booking_by_admin<'e, E: PgExecutor<'e>>(
+    executor: E,
+    booking_id: Uuid,
+    reason: Option<&str>,
+) -> Result<CancelledBookingItem, sqlx::Error> {
+    sqlx::query_as!(
+        CancelledBookingItem,
+        r#"
+        UPDATE bookings
+        SET
+            status = 'cancelled',
+            cancelled_at = now(),
+            cancel_reason = $2,
+            updated_at = now()
+        WHERE id = $1
+        RETURNING
+            id,
+            status AS "status: BookingStatus",
+            cancelled_at AS "cancelled_at!"
+        "#,
+        booking_id,
+        reason,
+    )
+    .fetch_one(executor)
     .await
 }
