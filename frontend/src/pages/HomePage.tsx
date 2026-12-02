@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { AlertCircle, Calendar as CalendarIcon, Loader2 } from 'lucide-react'
 import { id as idLocale } from 'react-day-picker/locale/id'
+import BookingForm, { type BookingFormValues } from '@/components/BookingForm'
 import SlotGrid from '@/components/SlotGrid'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -33,6 +35,24 @@ import {
 import { canStartSlotAt, getSelectedSlotRange } from '@/lib/slots'
 
 const SLOT_SKELETON_COUNT = 12
+const SLOT_TAKEN_MESSAGE =
+  'Maaf, jam itu baru saja dipesan orang lain. Silakan pilih jam lain.'
+
+type BookingStep = 'schedule' | 'details'
+
+interface LockedSchedule {
+  startAt: string
+  endAt: string
+  durationHours: number
+  totalAmount: number
+}
+
+const EMPTY_FORM_DRAFT: BookingFormValues = {
+  customerName: '',
+  customerPhone: '',
+  customerEmail: '',
+  notes: '',
+}
 
 function SlotGridSkeleton() {
   return (
@@ -55,12 +75,20 @@ function getErrorMessage(error: unknown): string {
 }
 
 export default function HomePage() {
+  const navigate = useNavigate()
+  const [step, setStep] = useState<BookingStep>('schedule')
   const [selectedDate, setSelectedDate] = useState<string>(() =>
     getTodayWibDateString(),
   )
   const [isCalendarOpen, setIsCalendarOpen] = useState(false)
   const [durationHours, setDurationHours] = useState(1)
   const [selectedStartAt, setSelectedStartAt] = useState<string | null>(null)
+  const [lockedSchedule, setLockedSchedule] = useState<LockedSchedule | null>(
+    null,
+  )
+  const [slotTakenMessage, setSlotTakenMessage] = useState<string | null>(null)
+  const [customerDraft, setCustomerDraft] =
+    useState<BookingFormValues>(EMPTY_FORM_DRAFT)
 
   const studioQuery = useStudio()
   const availabilityQuery = useAvailability(selectedDate)
@@ -106,6 +134,7 @@ export default function HomePage() {
   const activeStartAt = selectedRange ? selectedRange.startSlot.startAt : null
 
   const handleSelectStartAt = (startAt: string) => {
+    setSlotTakenMessage(null)
     setSelectedStartAt((prev) => (prev === startAt ? null : startAt))
   }
 
@@ -117,12 +146,14 @@ export default function HomePage() {
     if (nextDate < todayWib || nextDate > maxDateWib) {
       return
     }
+    setSlotTakenMessage(null)
     setSelectedDate(nextDate)
     setSelectedStartAt(null)
     setIsCalendarOpen(false)
   }
 
   const handleDurationChange = (nextDuration: number) => {
+    setSlotTakenMessage(null)
     setDurationHours(nextDuration)
     if (selectedStartAt) {
       const currentIndex = slots.findIndex(
@@ -132,6 +163,35 @@ export default function HomePage() {
         setSelectedStartAt(null)
       }
     }
+  }
+
+  const handleProceedToDetails = () => {
+    if (!selectedRange || !studioQuery.data) {
+      return
+    }
+    setSlotTakenMessage(null)
+    setLockedSchedule({
+      startAt: selectedRange.startSlot.startAt,
+      endAt: selectedRange.endSlot.endAt,
+      durationHours: effectiveDuration,
+      totalAmount: studioQuery.data.pricePerHour * effectiveDuration,
+    })
+    setStep('details')
+  }
+
+  const handleBackToSchedule = (currentValues: BookingFormValues) => {
+    setCustomerDraft(currentValues)
+    setStep('schedule')
+    void availabilityQuery.refetch()
+  }
+
+  const handleSlotTaken = (currentValues: BookingFormValues) => {
+    setCustomerDraft(currentValues)
+    setSelectedStartAt(null)
+    setLockedSchedule(null)
+    setSlotTakenMessage(SLOT_TAKEN_MESSAGE)
+    setStep('schedule')
+    void availabilityQuery.refetch()
   }
 
   if (studioQuery.isPending) {
@@ -191,6 +251,39 @@ export default function HomePage() {
     (_, index) => index + 1,
   )
 
+  if (step === 'details' && lockedSchedule) {
+    return (
+      <Card className="rounded-lg shadow-sm">
+        <CardHeader className="space-y-1 p-4 md:p-6">
+          <h1
+            data-slot="card-title"
+            className="text-2xl font-semibold tracking-tight md:text-3xl"
+          >
+            Data Pemesan
+          </h1>
+          <CardDescription className="text-sm text-muted-foreground">
+            Isi kontak untuk menerima konfirmasi WhatsApp, email, dan QRIS.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="p-4 pt-0 md:p-6 md:pt-0">
+          <BookingForm
+            startAt={lockedSchedule.startAt}
+            endAt={lockedSchedule.endAt}
+            durationHours={lockedSchedule.durationHours}
+            totalAmount={lockedSchedule.totalAmount}
+            initialValues={customerDraft}
+            onDraftChange={setCustomerDraft}
+            onBack={handleBackToSchedule}
+            onSlotTaken={handleSlotTaken}
+            onSuccess={(response) =>
+              void navigate(`/booking/${response.booking.code}`)
+            }
+          />
+        </CardContent>
+      </Card>
+    )
+  }
+
   return (
     <Card className="rounded-lg shadow-sm">
       <CardHeader className="space-y-1 p-4 md:p-6">
@@ -207,6 +300,14 @@ export default function HomePage() {
       </CardHeader>
 
       <CardContent className="space-y-6 p-4 pt-0 md:p-6 md:pt-0">
+        {slotTakenMessage ? (
+          <Alert variant="destructive">
+            <AlertCircle aria-hidden="true" />
+            <AlertTitle>Jam tidak lagi tersedia</AlertTitle>
+            <AlertDescription>{slotTakenMessage}</AlertDescription>
+          </Alert>
+        ) : null}
+
         <div className="space-y-2">
           <Label htmlFor="booking-date-trigger">Tanggal booking</Label>
           <Popover open={isCalendarOpen} onOpenChange={setIsCalendarOpen}>
@@ -308,6 +409,7 @@ export default function HomePage() {
             availabilityQuery.isPending ||
             availabilityQuery.isError
           }
+          onClick={handleProceedToDetails}
         >
           Lanjut
         </Button>

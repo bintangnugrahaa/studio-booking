@@ -9,17 +9,11 @@ Terakhir diperbarui: 2026-12-02
 
 ## 🔄 Doing
 
-_(kosong — lanjut ke T5-03)_
+_(kosong — lanjut ke T6-01)_
 
 ---
 
 ## 📋 To Do
-
-### Fase 5 — Frontend Pelanggan
-- [ ] **T5-03** Form data pelanggan (react-hook-form + zod) + kirim booking
-- [ ] **T5-04** Halaman `/booking/:code`: QR, nominal, hitung mundur, polling status
-- [ ] **T5-05** State: berhasil, expired, dibatalkan, error (slot diambil orang lain)
-- [ ] **T5-06** Uji layar HP 360px
 
 ### Fase 6 — Admin
 - [ ] **T6-01** Middleware `ADMIN_TOKEN` (Bearer) di backend
@@ -71,6 +65,10 @@ _(kosong — lanjut ke T5-03)_
 - [x] **T4-06** Test aturan reminder (booking < 24 jam, pembatalan, retry)
 - [x] **T5-01** Layout, tema & token sesuai `DESIGN.md`, komponen dasar shadcn
 - [x] **T5-02** Halaman `/`: pilih tanggal + grid slot + durasi
+- [x] **T5-03** Form data pelanggan (react-hook-form + zod) + kirim booking
+- [x] **T5-04** Halaman `/booking/:code`: QR, nominal, hitung mundur, polling status
+- [x] **T5-05** State: berhasil, expired, dibatalkan, error (slot diambil orang lain)
+- [x] **T5-06** Uji layar HP 360px
 
 ---
 
@@ -102,3 +100,4 @@ _Tulis keputusan penting, blocker, atau hal yang perlu diingat sesi berikutnya. 
 - `2026-12-02` — `T4-01`, `T4-02`, dan `T4-05` selesai. Mengimplementasikan klien Fonnte (`integrations/fonnte.rs`, `POST /send` form-urlencoded dengan header `Authorization` langsung dan penolakan saat HTTP 200 bernilai `status: false`), klien Resend (`integrations/resend.rs`, `POST /emails` JSON dengan Bearer token + `User-Agent`), enum `models/notification.rs`, helper WIB Indonesia (`util/time.rs`), dan template WA + email HTML/teks (`services/notification.rs`). Seluruh cek kualitas (`fmt`, `clippy`, 59 unit/mock test + 5 integration test, `SQLX_OFFLINE=true`) dan uji kirim nyata `manual_send_whatsapp_and_email_from_env` ke Fonnte & Resend lulus (catatan dev: sebelum domain diverifikasi di Resend, `EMAIL_FROM` sandbox memakai `onboarding@resend.dev` ke email akun Resend terdaftar).
 - `2026-12-02` — `T4-03`, `T4-04`, dan `T4-06` selesai, ditambah dukungan env opsional `MIDTRANS_SIGNATURE_KEY` di `config.rs`, `routes/payments.rs`, `.env.example`, `TECH_STACK.md`, dan `API.md` agar verifikasi webhook memakai **Signature Secret Key** terpisah (dari Midtrans Dashboard *Settings > Access Keys*) bila diisi dan fallback ke `MIDTRANS_SERVER_KEY` bila kosong. Menambahkan `db/notifications.rs` (`insert_notifications_idempotent`, `fetch_due_for_update` `LIMIT 20 FOR UPDATE OF n SKIP LOCKED`, `mark_sent`, `mark_retry_or_failed`, `mark_skipped_failed`, `cancel_pending_for_booking`), penjadwalan `booking_confirmed`/`reminder_h1`/`reminder_2h` di transaksi webhook `services/payment.rs`, worker `services/notification::process_due_notifications` (jeda retry 5 menit maks. 3×, lewati & tandai `failed` jika booking tidak `confirmed`, redaksi penerima dari `last_error` & log), serta job `jobs/send_notifications.rs` tiap menit (`"0 * * * * *"`). Cache `.sqlx/` diperbarui dan terverifikasi lulus uji end-to-end live Midtrans Sandbox → webhook → `confirmed` → konfirmasi WA (Fonnte) & email (Resend) masuk.
 - `2026-12-02` — `T5-01` dan `T5-02` selesai. Menambahkan komponen shadcn (`badge`, `alert`, `separator`, `popover`, `calendar`, `textarea`, `select`, `dialog`, `alert-dialog`), `Layout.tsx`, `StatusBadge.tsx`, `NotFoundPage.tsx`, tipe & klien API (`types/api.ts`, `api/studio.ts`, `api/bookings.ts`), hooks (`useStudio.ts`, `useAvailability.ts`), helper slot/WIB (`lib/slots.ts`, `lib/format.ts`), serta `SlotGrid.tsx` dan `HomePage.tsx`. `shadcn add calendar` menambahkan `react-day-picker` `^10.0.2` dan `date-fns` `^4.4.0` di `package.json` (`TECH_STACK.md` diperbarui; kode aplikasi tidak mengimpor `date-fns` langsung dan tetap memakai `Intl.DateTimeFormat`). `npm run lint` (0 error/warning) dan `npm run build` lulus; verifikasi visual browser di 360px belum sempat dijalankan otomatis karena Chrome remote debugging tidak aktif (`DevToolsActivePort` tidak ditemukan).
+- `2026-12-02` — `T5-03` s.d. `T5-06` selesai (seluruh Fase 5 Frontend Pelanggan tuntas). Memasang `react-hook-form` (`^7.92.0`), `zod` (`^4.6.7`), dan `@hookform/resolvers` (`^7.0.10`) sesuai `TECH_STACK.md`. Menambahkan `hooks/useBooking.ts` (`useCreateBooking`, `useBooking` dengan polling `3000ms` selama `pending_payment`), `components/BookingForm.tsx`, `components/PaymentQr.tsx`, helper `formatDateTimeWib` di `lib/format.ts`, serta menghubungkan alur 2 langkah di `HomePage.tsx` dan seluruh state status (`pending_payment`, `confirmed`, `expired`, `cancelled`, `404`) di `BookingStatusPage.tsx`. `npm run lint` (0 error/warning) dan `npm run build` lulus, dan uji manual layar 360px serta alur end-to-end penuh dari beranda → bayar QRIS Midtrans Sandbox → berubah **"Terkonfirmasi"** otomatis terverifikasi berhasil 100% oleh pemilik repo.

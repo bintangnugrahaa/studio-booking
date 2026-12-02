@@ -70,6 +70,15 @@ export function formatDateSummaryWib(value: Date | string): string {
   return dateSummaryFormatterWib.format(date)
 }
 
+/** Format date and time in WIB, e.g. `Kamis, 10 Des 2026 · 09:00 WIB`. */
+export function formatDateTimeWib(value: Date | string): string {
+  const date = toDate(value)
+  if (Number.isNaN(date.getTime())) {
+    return '-'
+  }
+  return `${dateSummaryFormatterWib.format(date)} · ${formatTimeWib(date)} WIB`
+}
+
 /** Return today's `YYYY-MM-DD` calendar date in Asia/Jakarta (WIB). */
 export function getTodayWibDateString(now: Date = new Date()): string {
   const parts = wibDatePartsFormatter.formatToParts(now)
