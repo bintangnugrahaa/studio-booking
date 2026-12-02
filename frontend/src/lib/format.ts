@@ -88,6 +88,26 @@ export function getTodayWibDateString(now: Date = new Date()): string {
   return `${year}-${month}-${day}`
 }
 
+/** Return the `YYYY-MM-DD` WIB calendar date for any `Date` or ISO timestamp. */
+export function getWibDateString(value: Date | string): string {
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return value
+  }
+  const date = toDate(value)
+  if (Number.isNaN(date.getTime())) {
+    return ''
+  }
+  return getTodayWibDateString(date)
+}
+
+/** Build a whole-hour WIB ISO 8601 timestamp (`hour` 0..24; `24` maps to `00:00` next day). */
+export function buildWibHourIso(dateStr: string, hour: number): string {
+  if (hour === 24) {
+    return `${addDaysToDateString(dateStr, 1)}T00:00:00+07:00`
+  }
+  return `${dateStr}T${String(hour).padStart(2, '0')}:00:00+07:00`
+}
+
 /** Shift a `YYYY-MM-DD` calendar date by `days` without timezone drift. */
 export function addDaysToDateString(dateStr: string, days: number): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr)

@@ -1,4 +1,5 @@
 import { Route, Routes } from 'react-router-dom'
+import AdminLayout from '@/components/AdminLayout'
 import Layout from '@/components/Layout'
 import HomePage from '@/pages/HomePage'
 import BookingStatusPage from '@/pages/BookingStatusPage'
@@ -16,8 +17,10 @@ export default function App() {
         <Route path="*" element={<NotFoundPage />} />
       </Route>
       <Route path="/admin" element={<AdminLoginPage />} />
-      <Route path="/admin/bookings" element={<AdminBookingsPage />} />
-      <Route path="/admin/blocks" element={<AdminBlocksPage />} />
+      <Route element={<AdminLayout />}>
+        <Route path="/admin/bookings" element={<AdminBookingsPage />} />
+        <Route path="/admin/blocks" element={<AdminBlocksPage />} />
+      </Route>
     </Routes>
   )
 }

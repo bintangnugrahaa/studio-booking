@@ -90,3 +90,108 @@ export interface BookingDetailResponse {
   booking: PublicBooking
   payment: PublicPayment | null
 }
+
+export type NotificationChannel = 'whatsapp' | 'email'
+
+export type NotificationType =
+  | 'booking_confirmed'
+  | 'reminder_h1'
+  | 'reminder_2h'
+
+export type NotificationStatus = 'pending' | 'sent' | 'failed'
+
+export interface AdminBookingsFilter {
+  date?: string
+  status?: BookingStatus
+  page?: number
+  perPage?: number
+}
+
+export interface AdminBookingListItem {
+  id: string
+  code: string
+  status: BookingStatus
+  startAt: string
+  endAt: string
+  durationHours: number
+  totalAmount: number
+  customerName: string
+  customerPhone: string
+  customerEmail: string
+  createdAt: string
+}
+
+export interface AdminBookingListResponse {
+  items: AdminBookingListItem[]
+  page: number
+  perPage: number
+  total: number
+}
+
+export interface AdminBookingDetail {
+  id: string
+  code: string
+  status: BookingStatus
+  startAt: string
+  endAt: string
+  durationHours: number
+  totalAmount: number
+  customerName: string
+  customerPhone: string
+  customerEmail: string
+  notes: string | null
+  cancelledAt: string | null
+  cancelReason: string | null
+  createdAt: string
+}
+
+export interface AdminPaymentDetail {
+  status: PaymentStatus
+  grossAmount: number
+  midtransOrderId: string
+  paidAt: string | null
+}
+
+export interface AdminNotificationItem {
+  channel: NotificationChannel
+  type: NotificationType
+  status: NotificationStatus
+  scheduledAt: string
+  sentAt: string | null
+  attempts: number
+}
+
+export interface AdminBookingDetailResponse {
+  booking: AdminBookingDetail
+  payment: AdminPaymentDetail | null
+  notifications: AdminNotificationItem[]
+}
+
+export interface CancelBookingInput {
+  reason?: string
+}
+
+export interface CancelBookingResponse {
+  booking: {
+    id: string
+    status: BookingStatus
+    cancelledAt: string
+  }
+}
+
+export interface BlockedSlotItem {
+  id: string
+  startAt: string
+  endAt: string
+  reason: string | null
+}
+
+export interface BlockedSlotListResponse {
+  items: BlockedSlotItem[]
+}
+
+export interface CreateBlockedSlotInput {
+  startAt: string
+  endAt: string
+  reason?: string
+}

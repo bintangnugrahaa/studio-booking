@@ -114,14 +114,17 @@ studio-booking/
         ├── lib/
         │   ├── utils.ts            # cn() dari shadcn
         │   ├── format.ts           # format Rupiah, tanggal WIB
-        │   └── slots.ts            # helper validasi rentang slot berurutan
+        │   ├── slots.ts            # helper validasi rentang slot berurutan
+        │   └── adminAuth.ts        # simpan & baca token admin di sessionStorage
         ├── components/
         │   ├── ui/                 # komponen shadcn (hasil `shadcn add`)
         │   ├── SlotGrid.tsx
         │   ├── BookingForm.tsx
         │   ├── PaymentQr.tsx
         │   ├── StatusBadge.tsx
-        │   └── Layout.tsx
+        │   ├── Layout.tsx
+        │   ├── AdminLayout.tsx
+        │   └── AdminBookingDetailDialog.tsx
         └── pages/
             ├── HomePage.tsx            # /
             ├── BookingStatusPage.tsx   # /booking/:code
