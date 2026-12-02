@@ -9,14 +9,14 @@ Terakhir diperbarui: 2026-12-02
 
 ## 🔄 Doing
 
-_(kosong — lanjut ke T7-05)_
+_(kosong — seluruh tugas MVP selesai)_
 
 ---
 
 ## 📋 To Do
 
 ### Fase 7 — Rilis
-- [ ] **T7-05** README singkat + panduan deploy + checklist go-live (kunci production Midtrans, domain email Resend, perangkat Fonnte tersambung)
+_(kosong)_
 
 ---
 
@@ -67,6 +67,7 @@ _(kosong — lanjut ke T7-05)_
 - [x] **T7-02** `docker compose up --build` jalan penuh dari nol
 - [x] **T7-03** CI GitHub Actions: fmt, clippy, test, lint, build
 - [x] **T7-04** Uji end-to-end di Midtrans Sandbox (bayar, webhook, notifikasi)
+- [x] **T7-05** README singkat + panduan deploy + checklist go-live (kunci production Midtrans, domain email Resend, perangkat Fonnte tersambung)
 
 ---
 
@@ -104,3 +105,4 @@ _Tulis keputusan penting, blocker, atau hal yang perlu diingat sesi berikutnya. 
 - `2026-12-02` — `T7-01` dan `T7-02` selesai. Menambahkan `backend/Dockerfile` (multi-stage `rust:1-bookworm` dengan `SQLX_OFFLINE=true` & `.sqlx/` → `debian:bookworm-slim` 142MB berjalan sebagai user non-root `app` UID `10001` dengan `ca-certificates`, migrasi otomatis saat startup), `frontend/Dockerfile` (`node:22-alpine` → `nginx:alpine` 103MB), `frontend/nginx.conf` (fallback SPA `try_files $uri $uri/ /index.html` + proxy `/api/` ke `backend:8080` memakai `resolver 127.0.0.11`), `.dockerignore` di `backend/` & `frontend/`, serta melengkapi `docker-compose.yml` (`db` healthcheck, `backend` `depends_on` `db` healthy & override `DATABASE_URL` ke `@db:5432`, `frontend` port `8081:80`, tanpa key `version:`). Memperbarui `AGENTS.md` bagian 3 dan `ARCHITECTURE.md`. Terverifikasi `docker compose down -v && docker compose up --build -d` berjalan penuh, seluruh cek kualitas (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` 78 unit/route + 5 integration test, `npm run lint`, `npm run build`) lulus, serta alur aset/SPA fallback, `GET /api/studio`, `GET /api/availability`, `POST /api/bookings` (Midtrans QRIS), dan `/api/admin/*` terverifikasi lewat `http://localhost:8081` (klik UI langsung di browser belum dijalankan otomatis karena Chrome remote debugging tidak aktif).
 - `2026-12-02` — `T7-03` selesai (siap di-push ke GitHub). Menambahkan `.github/workflows/ci.yml` dengan trigger `push` & `pull_request` ke `main` menggunakan `actions/checkout@v7`, `dtolnay/rust-toolchain@stable` (`rustfmt`, `clippy`), `Swatinem/rust-cache@v2` (`workspaces: backend`), `actions/setup-node@v7` (`lts/*`, cache `npm` dengan `frontend/package-lock.json`), serta service `postgres:17` (healthcheck `pg_isready -h 127.0.0.1 -U studio -d studio_booking`). Job `backend` menjalankan `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` (`SQLX_OFFLINE=true`), dan `cargo test` (`SQLX_OFFLINE=true` + `DATABASE_URL` ke service Postgres agar 27 test `#[sqlx::test]` dan unit/mock test berjalan tanpa layanan eksternal asli); job `frontend` menjalankan `npm ci`, `npm run lint`, dan `npm run build`. Validasi YAML dan seluruh cek kualitas lokal lulus; eksekusi hijau di GitHub Actions menunggu push ke `origin/main`.
 - `2026-12-02` — `T7-04` selesai. Membuat checklist satu halaman [docs/E2E_CHECKLIST.md](docs/E2E_CHECKLIST.md) (memperbarui struktur folder di `ARCHITECTURE.md`) dan menjalankan uji E2E di stack Docker Compose (`http://localhost:8081` + tunnel `ngrok` ke Midtrans Sandbox). Terverifikasi langsung di sesi ini: Skenario #1 (`7R5LZAX88H` → Midtrans QRIS Sandbox → webhook `settlement` → `confirmed` → `booking_confirmed` WA Fonnte & email Resend `sent` `attempts=1`) dan Skenario #4 (webhook `signature_key` palsu via `ngrok` → `401 UNAUTHORIZED`, DB tidak berubah). Skenario #2, #3, #5, #6, #7, #8, dan #9 dinyatakan lulus oleh pemilik repo tanpa uji ulang langsung di sesi ini; tidak ada bug baru yang ditemukan.
+- `2026-12-02` — `T7-05` selesai (seluruh tugas MVP Fase 0–7 tuntas). Membuat `README.md` ringkas di root repo (deskripsi, prasyarat, cara run lokal & Docker Compose, tabel variabel `.env`, perintah cek kualitas, dan tautan ke 8 dokumen utama + panduan rilis) serta `docs/DEPLOY.md` (panduan deploy 1 VPS dengan Docker Compose + reverse proxy HTTPS Caddy/Nginx, konfigurasi Midtrans Production + Notification URL, verifikasi domain Resend, koneksi perangkat Fonnte, `ADMIN_TOKEN` acak panjang, backup PostgreSQL berkala, cara melihat log, dan checklist go-live centang-able). Memperbarui daftar file `docs/` di `ARCHITECTURE.md`. Seluruh cek kualitas (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` 78 unit/route + 5 integration test, `npm run lint`, `npm run build`) lulus.

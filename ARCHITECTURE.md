@@ -35,6 +35,7 @@ studio-booking/
 ├── .github/
 │   └── workflows/ci.yml
 ├── docs/
+│   ├── DEPLOY.md                   # panduan deploy VPS & checklist go-live (T7-05)
 │   └── E2E_CHECKLIST.md            # daftar uji end-to-end terpandu (T7-04)
 │
 ├── backend/
