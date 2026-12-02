@@ -3,7 +3,9 @@ use std::time::Duration;
 use sqlx::PgPool;
 
 use crate::config::Config;
+use crate::integrations::fonnte::FonnteClient;
 use crate::integrations::midtrans::MidtransClient;
+use crate::integrations::resend::ResendClient;
 
 /// Shared application state injected into route handlers.
 #[derive(Clone)]
@@ -13,6 +15,8 @@ pub struct AppState {
     pub config: Config,
     pub http: reqwest::Client,
     pub midtrans: MidtransClient,
+    pub fonnte: FonnteClient,
+    pub resend: ResendClient,
 }
 
 impl AppState {
@@ -22,12 +26,16 @@ impl AppState {
             .timeout(Duration::from_secs(15))
             .build()?;
         let midtrans = MidtransClient::from_config(http.clone(), &config);
+        let fonnte = FonnteClient::from_config(http.clone(), &config);
+        let resend = ResendClient::from_config(http.clone(), &config);
 
         Ok(Self {
             pool,
             config,
             http,
             midtrans,
+            fonnte,
+            resend,
         })
     }
 

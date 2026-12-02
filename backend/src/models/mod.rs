@@ -1,5 +1,6 @@
 pub mod availability;
 pub mod booking;
+pub mod notification;
 pub mod payment;
 pub mod studio;
 
@@ -8,6 +9,7 @@ pub use booking::{
     BookingStateRow, BookingStatus, CreateBookingRequest, PublicBookingRecord,
     PublicBookingResponse, ValidatedBookingInput,
 };
+pub use notification::NotificationType;
 pub use payment::{
     MidtransNotificationPayload, PaymentRecord, PaymentStatus, PaymentWebhookRow,
     PublicPaymentResponse, WebhookAckResponse,

@@ -1,5 +1,7 @@
 use anyhow::Context;
-use chrono::{DateTime, FixedOffset, NaiveDate, SecondsFormat, TimeZone, Timelike, Utc};
+use chrono::{
+    DateTime, Datelike, FixedOffset, NaiveDate, SecondsFormat, TimeZone, Timelike, Utc, Weekday,
+};
 use chrono_tz::{Asia, Tz};
 
 /// Canonical timezone name for studio scheduling and API responses.
@@ -132,6 +134,57 @@ pub fn wib_day_bounds_utc(date: NaiveDate) -> anyhow::Result<(DateTime<Utc>, Dat
     Ok((start, end))
 }
 
+/// Format a UTC timestamp as a human-readable Indonesian WIB date (e.g. `Kamis, 10 Desember 2026`).
+#[allow(dead_code)] // Consumed by notification templates and delivery tasks (T4-05, T4-04).
+pub fn format_wib_date_id(utc: DateTime<Utc>) -> String {
+    let wib = to_wib(utc);
+    let weekday = match wib.weekday() {
+        Weekday::Mon => "Senin",
+        Weekday::Tue => "Selasa",
+        Weekday::Wed => "Rabu",
+        Weekday::Thu => "Kamis",
+        Weekday::Fri => "Jumat",
+        Weekday::Sat => "Sabtu",
+        Weekday::Sun => "Minggu",
+    };
+    let month = match wib.month() {
+        1 => "Januari",
+        2 => "Februari",
+        3 => "Maret",
+        4 => "April",
+        5 => "Mei",
+        6 => "Juni",
+        7 => "Juli",
+        8 => "Agustus",
+        9 => "September",
+        10 => "Oktober",
+        11 => "November",
+        12 => "Desember",
+        _ => "",
+    };
+
+    format!("{weekday}, {} {month} {}", wib.day(), wib.year())
+}
+
+/// Format a `[start_utc, end_utc)` interval in WIB (e.g. `09:00–11:00 WIB`).
+#[allow(dead_code)] // Consumed by notification templates and delivery tasks (T4-05, T4-04).
+pub fn format_wib_time_range(start_utc: DateTime<Utc>, end_utc: DateTime<Utc>) -> String {
+    let start_wib = to_wib(start_utc);
+    let end_wib = to_wib(end_utc);
+    let start_str = format!("{:02}:{:02}", start_wib.hour(), start_wib.minute());
+
+    let end_is_next_day_midnight = end_wib.date_naive() > start_wib.date_naive()
+        && end_wib.hour() == 0
+        && end_wib.minute() == 0;
+    let end_str = if end_is_next_day_midnight {
+        "24:00".to_string()
+    } else {
+        format!("{:02}:{:02}", end_wib.hour(), end_wib.minute())
+    };
+
+    format!("{start_str}\u{2013}{end_str} WIB")
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::Timelike;
@@ -241,5 +294,35 @@ mod tests {
                 "expected err for {invalid}"
             );
         }
+    }
+
+    #[test]
+    fn formats_indonesian_wib_date_and_time_range() {
+        let start = Utc
+            .with_ymd_and_hms(2026, 12, 10, 2, 0, 0)
+            .single()
+            .expect("valid start");
+        let end = Utc
+            .with_ymd_and_hms(2026, 12, 10, 4, 0, 0)
+            .single()
+            .expect("valid end");
+
+        assert_eq!(format_wib_date_id(start), "Kamis, 10 Desember 2026");
+        assert_eq!(format_wib_time_range(start, end), "09:00–11:00 WIB");
+
+        let late_start = Utc
+            .with_ymd_and_hms(2026, 12, 10, 15, 0, 0)
+            .single()
+            .expect("valid late start");
+        let late_end = Utc
+            .with_ymd_and_hms(2026, 12, 10, 17, 0, 0)
+            .single()
+            .expect("valid late end");
+
+        assert_eq!(format_wib_date_id(late_start), "Kamis, 10 Desember 2026");
+        assert_eq!(
+            format_wib_time_range(late_start, late_end),
+            "22:00–24:00 WIB"
+        );
     }
 }
