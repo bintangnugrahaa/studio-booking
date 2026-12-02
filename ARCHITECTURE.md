@@ -34,6 +34,8 @@ studio-booking/
 ├── .gitignore
 ├── .github/
 │   └── workflows/ci.yml
+├── docs/
+│   └── E2E_CHECKLIST.md            # daftar uji end-to-end terpandu (T7-04)
 │
 ├── backend/
 │   ├── Cargo.toml
