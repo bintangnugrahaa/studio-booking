@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO payments (booking_id, midtrans_order_id, gross_amount, expires_at)\n            VALUES ($1, $2, 100000, now() + interval '15 minutes')\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c4a6a6c7f1bfbdd3f279faae0ebe5b8ed7a53783600b42827f75b571011a077e"
+}

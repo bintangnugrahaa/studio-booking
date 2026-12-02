@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT\n                n.channel::text AS \"channel!\",\n                n.type::text AS \"notification_type!\",\n                n.status::text AS \"status!\",\n                n.recipient\n            FROM notifications n\n            INNER JOIN bookings b ON b.id = n.booking_id\n            WHERE b.code = $1\n            ORDER BY n.type, n.channel\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "channel!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 1,
+        "name": "notification_type!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "status!",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "recipient",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      false
+    ]
+  },
+  "hash": "3e33fee2085fd2702560d96cca13f4e272072c648ed5398b3419b505255ade4c"
+}

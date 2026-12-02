@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO bookings (\n                code, customer_name, customer_phone, customer_email,\n                start_at, end_at, duration_hours, total_amount, status, expires_at\n            )\n            VALUES (\n                $1, 'Budi Santoso', '6281234567890', 'budi@example.com',\n                $2, $3, 1, 100000, 'pending_payment', now() + interval '15 minutes'\n            )\n            RETURNING id\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "74a44c18c804492c2f61c2b9b80da9c4f5d173fd150b8418eb5752191c899f49"
+}

@@ -9,7 +9,9 @@ pub use booking::{
     BookingStateRow, BookingStatus, CreateBookingRequest, PublicBookingRecord,
     PublicBookingResponse, ValidatedBookingInput,
 };
-pub use notification::NotificationType;
+pub use notification::{
+    NotificationChannel, NotificationDueRow, NotificationStatus, NotificationType,
+};
 pub use payment::{
     MidtransNotificationPayload, PaymentRecord, PaymentStatus, PaymentWebhookRow,
     PublicPaymentResponse, WebhookAckResponse,

@@ -51,12 +51,15 @@ pub struct PublicBookingRecord {
     pub expires_at: DateTime<Utc>,
 }
 
-/// Minimal booking state locked during webhook processing.
+/// Minimal booking details locked during webhook processing and notification scheduling.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BookingStateRow {
     pub id: Uuid,
     pub code: String,
     pub status: BookingStatus,
+    pub start_at: DateTime<Utc>,
+    pub customer_phone: String,
+    pub customer_email: String,
 }
 
 /// Public booking payload matching `API.md` (excludes phone, email, notes, and internal ID).

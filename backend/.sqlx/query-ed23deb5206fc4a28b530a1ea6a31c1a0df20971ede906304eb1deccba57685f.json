@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE notifications\n        SET\n            status = 'failed',\n            last_error = $2,\n            updated_at = now()\n        WHERE booking_id = $1\n          AND status = 'pending'\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ed23deb5206fc4a28b530a1ea6a31c1a0df20971ede906304eb1deccba57685f"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO notifications (booking_id, channel, type, recipient, scheduled_at) VALUES ($1, 'whatsapp', 'reminder_2h', '6281234567890', now() - interval '1 second')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "515ea487af473c91d687182326c32c117f3a0c1e462f0dd9693e65d26ea29843"
+}

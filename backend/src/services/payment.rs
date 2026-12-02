@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
+use chrono::Utc;
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use uuid::Uuid;
 
 use crate::db;
 use crate::error::AppError;
@@ -10,6 +10,7 @@ use crate::integrations::midtrans;
 use crate::models::{
     BookingStatus, MidtransNotificationPayload, PaymentStatus, WebhookAckResponse,
 };
+use crate::services;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WebhookTransition {
@@ -73,9 +74,6 @@ fn validate_notification_fields(payload: &MidtransNotificationPayload) -> Result
 
     Ok(())
 }
-
-// TODO(T4-03): Create `booking_confirmed`, `reminder_h1`, and `reminder_2h` rows in `notifications`.
-fn schedule_booking_notifications_placeholder(_booking_id: Uuid) {}
 
 /// Verify signature and idempotently apply a Midtrans HTTP notification inside a locked transaction.
 pub async fn handle_midtrans_notification(
@@ -210,7 +208,12 @@ pub async fn handle_midtrans_notification(
         WebhookTransition::Settlement => {
             let updated = db::bookings::mark_confirmed(&mut *tx, booking.id).await?;
             if updated > 0 {
-                schedule_booking_notifications_placeholder(booking.id);
+                services::notification::schedule_booking_notifications(
+                    &mut *tx,
+                    &booking,
+                    Utc::now(),
+                )
+                .await?;
             }
         }
         WebhookTransition::Pending => {}

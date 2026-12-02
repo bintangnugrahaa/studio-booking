@@ -163,7 +163,7 @@ Webhook dari Midtrans. **Bukan untuk frontend.**
 
 Request: payload notifikasi Midtrans (antara lain `order_id`, `status_code`, `gross_amount`, `transaction_status`, `transaction_id`, `signature_key`).
 
-Proses: verifikasi `signature_key = SHA512(order_id + status_code + gross_amount + ServerKey)` → salah ⇒ `401 UNAUTHORIZED`. Lalu proses idempoten (lihat `ARCHITECTURE.md` bagian 5B).
+Proses: verifikasi `signature_key = SHA512(order_id + status_code + gross_amount + SecretKey)` (`SecretKey` memakai `MIDTRANS_SIGNATURE_KEY` jika diisi, atau `MIDTRANS_SERVER_KEY`) → salah ⇒ `401 UNAUTHORIZED`. Lalu proses idempoten (lihat `ARCHITECTURE.md` bagian 5B).
 
 Pemetaan `transaction_status`:
 

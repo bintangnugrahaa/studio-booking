@@ -1,11 +1,27 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
+use sqlx::{PgExecutor, PgPool};
 
-use crate::models::NotificationType;
+use crate::db;
+use crate::db::notifications::NewNotificationItem;
+use crate::error::AppError;
+use crate::integrations::fonnte::FonnteClient;
+use crate::integrations::resend::{ResendClient, ResendEmailInput};
+use crate::models::{
+    BookingStateRow, BookingStatus, NotificationChannel, NotificationDueRow, NotificationStatus,
+    NotificationType,
+};
 use crate::util::time::{format_wib_date_id, format_wib_time_range};
+
+/// Maximum delivery attempts before a notification is permanently marked `failed`.
+pub const MAX_NOTIFICATION_ATTEMPTS: i16 = 3;
+
+/// Delay in minutes before retrying a failed notification delivery attempt.
+pub const NOTIFICATION_RETRY_DELAY_MINUTES: i64 = 5;
+
+const MAX_ERROR_MESSAGE_LEN: usize = 500;
 
 /// Input data required to render WhatsApp and email notification templates.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // Consumed by notification delivery job (T4-04) and unit/manual tests.
 pub struct NotificationTemplateInput<'a> {
     pub studio_name: &'a str,
     pub customer_name: &'a str,
@@ -18,7 +34,6 @@ pub struct NotificationTemplateInput<'a> {
 
 /// Rendered email subject, HTML body, and plain-text fallback.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // Consumed by notification delivery job (T4-04) and unit/manual tests.
 pub struct RenderedEmail {
     pub subject: String,
     pub html: String,
@@ -183,7 +198,6 @@ fn render_email_from_parts(copy: &NotificationCopy, details: &FormattedDetails) 
 }
 
 /// Render a concise Indonesian WhatsApp message for the given notification type.
-#[allow(dead_code)] // Consumed by notification delivery job (T4-04) and unit/manual tests.
 pub fn render_whatsapp_message(
     kind: NotificationType,
     input: &NotificationTemplateInput<'_>,
@@ -194,7 +208,6 @@ pub fn render_whatsapp_message(
 }
 
 /// Render subject, HTML, and plain-text email content for the given notification type.
-#[allow(dead_code)] // Consumed by notification delivery job (T4-04) and unit/manual tests.
 pub fn render_email(
     kind: NotificationType,
     input: &NotificationTemplateInput<'_>,
@@ -205,7 +218,7 @@ pub fn render_email(
 }
 
 /// Render both WhatsApp and email templates in one pass.
-#[allow(dead_code)] // Consumed by unit/manual tests and future notification senders.
+#[allow(dead_code)] // Consumed by unit and manual verification tests.
 pub fn render_notification(
     kind: NotificationType,
     input: &NotificationTemplateInput<'_>,
@@ -218,11 +231,282 @@ pub fn render_notification(
     }
 }
 
+/// Summary counters returned by a notification dispatch batch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NotificationDispatchStats {
+    pub picked: usize,
+    pub sent: usize,
+    pub retried: usize,
+    pub failed: usize,
+    pub skipped: usize,
+}
+
+fn push_dual_channel_items(
+    items: &mut Vec<NewNotificationItem>,
+    booking: &BookingStateRow,
+    notification_type: NotificationType,
+    scheduled_at: DateTime<Utc>,
+) {
+    items.push(NewNotificationItem {
+        booking_id: booking.id,
+        channel: NotificationChannel::Whatsapp,
+        notification_type,
+        recipient: booking.customer_phone.clone(),
+        scheduled_at,
+    });
+    items.push(NewNotificationItem {
+        booking_id: booking.id,
+        channel: NotificationChannel::Email,
+        notification_type,
+        recipient: booking.customer_email.clone(),
+        scheduled_at,
+    });
+}
+
+/// Build notification schedule rows for a newly confirmed booking.
+///
+/// Always schedules `booking_confirmed` immediately, and schedules `reminder_h1` (`start_at - 24h`)
+/// and `reminder_2h` (`start_at - 2h`) only when their scheduled time is still in the future.
+pub fn plan_booking_notifications(
+    booking: &BookingStateRow,
+    now: DateTime<Utc>,
+) -> Vec<NewNotificationItem> {
+    let mut items = Vec::with_capacity(6);
+
+    push_dual_channel_items(&mut items, booking, NotificationType::BookingConfirmed, now);
+
+    let reminder_h1_at = booking.start_at - Duration::hours(24);
+    if reminder_h1_at > now {
+        push_dual_channel_items(
+            &mut items,
+            booking,
+            NotificationType::ReminderH1,
+            reminder_h1_at,
+        );
+    }
+
+    let reminder_2h_at = booking.start_at - Duration::hours(2);
+    if reminder_2h_at > now {
+        push_dual_channel_items(
+            &mut items,
+            booking,
+            NotificationType::Reminder2h,
+            reminder_2h_at,
+        );
+    }
+
+    items
+}
+
+/// Insert scheduled notifications for a newly confirmed booking idempotently inside a transaction.
+pub async fn schedule_booking_notifications<'e, E: PgExecutor<'e>>(
+    executor: E,
+    booking: &BookingStateRow,
+    now: DateTime<Utc>,
+) -> Result<u64, sqlx::Error> {
+    let items = plan_booking_notifications(booking, now);
+    db::notifications::insert_notifications_idempotent(executor, &items).await
+}
+
+/// Compute the next `(attempts, status, scheduled_at)` after a failed delivery attempt.
+pub fn next_retry_outcome(
+    current_attempts: i16,
+    now: DateTime<Utc>,
+) -> (i16, NotificationStatus, DateTime<Utc>) {
+    let next_attempts = current_attempts.saturating_add(1);
+    if next_attempts >= MAX_NOTIFICATION_ATTEMPTS {
+        (next_attempts, NotificationStatus::Failed, now)
+    } else {
+        (
+            next_attempts,
+            NotificationStatus::Pending,
+            now + Duration::minutes(NOTIFICATION_RETRY_DELAY_MINUTES),
+        )
+    }
+}
+
+fn sanitize_error_message(raw_error: &str, recipient: &str) -> String {
+    let trimmed_recipient = recipient.trim();
+    let redacted = if trimmed_recipient.is_empty() {
+        raw_error.to_string()
+    } else {
+        raw_error.replace(trimmed_recipient, "[REDACTED]")
+    };
+
+    let collapsed = redacted.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= MAX_ERROR_MESSAGE_LEN {
+        collapsed
+    } else {
+        let prefix: String = collapsed.chars().take(MAX_ERROR_MESSAGE_LEN - 3).collect();
+        format!("{prefix}...")
+    }
+}
+
+fn booking_status_label(status: BookingStatus) -> &'static str {
+    match status {
+        BookingStatus::PendingPayment => "pending_payment",
+        BookingStatus::Confirmed => "confirmed",
+        BookingStatus::Expired => "expired",
+        BookingStatus::Cancelled => "cancelled",
+    }
+}
+
+async fn deliver_single_notification(
+    row: &NotificationDueRow,
+    studio_name: &str,
+    public_base_url: &str,
+    fonnte: &FonnteClient,
+    resend: &ResendClient,
+) -> Result<(), String> {
+    let input = NotificationTemplateInput {
+        studio_name,
+        customer_name: &row.customer_name,
+        booking_code: &row.booking_code,
+        start_at: row.start_at,
+        end_at: row.end_at,
+        duration_hours: row.duration_hours,
+        public_base_url,
+    };
+
+    match row.channel {
+        NotificationChannel::Whatsapp => {
+            let message = render_whatsapp_message(row.notification_type, &input);
+            fonnte
+                .send_message(&row.recipient, &message)
+                .await
+                .map(|_| ())
+                .map_err(|err| err.to_string())
+        }
+        NotificationChannel::Email => {
+            let email = render_email(row.notification_type, &input);
+            resend
+                .send_email(ResendEmailInput {
+                    to: &row.recipient,
+                    subject: &email.subject,
+                    html: &email.html,
+                    text: Some(&email.text),
+                })
+                .await
+                .map(|_| ())
+                .map_err(|err| err.to_string())
+        }
+    }
+}
+
+/// Process up to 20 due pending notifications using `FOR UPDATE OF n SKIP LOCKED`.
+pub async fn process_due_notifications(
+    pool: &PgPool,
+    fonnte: &FonnteClient,
+    resend: &ResendClient,
+    public_base_url: &str,
+) -> Result<NotificationDispatchStats, AppError> {
+    let mut tx = pool.begin().await?;
+    let due_rows = db::notifications::fetch_due_for_update(&mut *tx).await?;
+    if due_rows.is_empty() {
+        tx.commit().await?;
+        return Ok(NotificationDispatchStats::default());
+    }
+
+    let settings = db::settings::get_studio_settings(&mut *tx).await?;
+    let mut stats = NotificationDispatchStats {
+        picked: due_rows.len(),
+        ..NotificationDispatchStats::default()
+    };
+
+    for row in &due_rows {
+        if row.booking_status != BookingStatus::Confirmed {
+            let reason = format!(
+                "Dilewati: status booking {} (bukan confirmed)",
+                booking_status_label(row.booking_status)
+            );
+            db::notifications::mark_skipped_failed(&mut *tx, row.id, &reason).await?;
+            stats.skipped += 1;
+            tracing::info!(
+                notification_id = %row.id,
+                booking_code = %row.booking_code,
+                channel = row.channel.as_str(),
+                notification_type = row.notification_type.as_str(),
+                booking_status = booking_status_label(row.booking_status),
+                "Skipped due notification because booking is no longer confirmed"
+            );
+            continue;
+        }
+
+        match deliver_single_notification(row, &settings.name, public_base_url, fonnte, resend)
+            .await
+        {
+            Ok(()) => {
+                db::notifications::mark_sent(&mut *tx, row.id).await?;
+                stats.sent += 1;
+                tracing::info!(
+                    notification_id = %row.id,
+                    booking_code = %row.booking_code,
+                    channel = row.channel.as_str(),
+                    notification_type = row.notification_type.as_str(),
+                    attempts = row.attempts + 1,
+                    "Sent booking notification"
+                );
+            }
+            Err(raw_err) => {
+                let safe_err = sanitize_error_message(&raw_err, &row.recipient);
+                let (next_attempts, next_status, next_scheduled_at) =
+                    next_retry_outcome(row.attempts, Utc::now());
+
+                db::notifications::mark_retry_or_failed(
+                    &mut *tx,
+                    row.id,
+                    next_status,
+                    next_attempts,
+                    next_scheduled_at,
+                    &safe_err,
+                )
+                .await?;
+
+                if next_status == NotificationStatus::Failed {
+                    stats.failed += 1;
+                    tracing::error!(
+                        notification_id = %row.id,
+                        booking_code = %row.booking_code,
+                        channel = row.channel.as_str(),
+                        notification_type = row.notification_type.as_str(),
+                        attempts = next_attempts,
+                        error = %safe_err,
+                        "Notification permanently failed after reaching max attempts"
+                    );
+                } else {
+                    stats.retried += 1;
+                    tracing::warn!(
+                        notification_id = %row.id,
+                        booking_code = %row.booking_code,
+                        channel = row.channel.as_str(),
+                        notification_type = row.notification_type.as_str(),
+                        attempts = next_attempts,
+                        next_scheduled_at = %next_scheduled_at,
+                        error = %safe_err,
+                        "Notification delivery failed; scheduled retry"
+                    );
+                }
+            }
+        }
+    }
+
+    tx.commit().await?;
+    Ok(stats)
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
+    use axum::Router;
+    use axum::extract::State;
+    use axum::http::StatusCode;
+    use axum::routing::post;
     use chrono::{TimeZone, Utc};
+    use sqlx::PgPool;
+    use uuid::Uuid;
 
     use super::*;
     use crate::integrations::fonnte::FonnteClient;
@@ -461,5 +745,796 @@ mod tests {
             .await
             .expect("Resend manual test send failed");
         println!("Resend sent successfully: id={}", email_result.id);
+    }
+
+    #[derive(Clone)]
+    struct MockProviderScriptState {
+        responses: Arc<Mutex<VecDeque<(StatusCode, String)>>>,
+        captured_bodies: Arc<Mutex<Vec<String>>>,
+    }
+
+    async fn mock_provider_handler(
+        State(state): State<MockProviderScriptState>,
+        body: String,
+    ) -> (StatusCode, String) {
+        state
+            .captured_bodies
+            .lock()
+            .expect("lock bodies")
+            .push(body);
+        let next = state.responses.lock().expect("lock responses").pop_front();
+        next.unwrap_or((
+            StatusCode::OK,
+            r#"{"status": true, "id": ["mock-id"]}"#.to_string(),
+        ))
+    }
+
+    async fn spawn_scripted_mock_provider(
+        route: &str,
+        scripted: Vec<(StatusCode, String)>,
+    ) -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
+        let captured_bodies = Arc::new(Mutex::new(Vec::new()));
+        let state = MockProviderScriptState {
+            responses: Arc::new(Mutex::new(VecDeque::from(scripted))),
+            captured_bodies: Arc::clone(&captured_bodies),
+        };
+
+        let app = Router::new()
+            .route(route, post(mock_provider_handler))
+            .with_state(state);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock provider");
+        let addr = listener.local_addr().expect("mock provider addr");
+        let handle = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        (format!("http://{addr}"), captured_bodies, handle)
+    }
+
+    async fn insert_test_booking_row(
+        pool: &PgPool,
+        code: &str,
+        start_at: DateTime<Utc>,
+        status: &str,
+    ) -> BookingStateRow {
+        let end_at = start_at + chrono::Duration::hours(2);
+        let expires_at = Utc::now() + chrono::Duration::minutes(15);
+
+        let id = sqlx::query_scalar!(
+            r#"
+            INSERT INTO bookings (
+                code,
+                customer_name,
+                customer_phone,
+                customer_email,
+                start_at,
+                end_at,
+                duration_hours,
+                total_amount,
+                status,
+                expires_at
+            )
+            VALUES (
+                $1,
+                'Budi Santoso',
+                '6281234567890',
+                'budi@example.com',
+                $2,
+                $3,
+                2,
+                200000,
+                $4::text::booking_status,
+                $5
+            )
+            RETURNING id
+            "#,
+            code,
+            start_at,
+            end_at,
+            status,
+            expires_at,
+        )
+        .fetch_one(pool)
+        .await
+        .expect("insert test booking");
+
+        BookingStateRow {
+            id,
+            code: code.to_string(),
+            status: match status {
+                "confirmed" => BookingStatus::Confirmed,
+                "cancelled" => BookingStatus::Cancelled,
+                "expired" => BookingStatus::Expired,
+                _ => BookingStatus::PendingPayment,
+            },
+            start_at,
+            customer_phone: "6281234567890".to_string(),
+            customer_email: "budi@example.com".to_string(),
+        }
+    }
+
+    #[test]
+    fn plan_booking_notifications_handles_h1_and_2h_cutoffs() {
+        let now = Utc
+            .with_ymd_and_hms(2026, 12, 10, 2, 0, 0)
+            .single()
+            .expect("valid now");
+        let base_booking = BookingStateRow {
+            id: Uuid::new_v4(),
+            code: "K7M2QX9HTA".to_string(),
+            status: BookingStatus::Confirmed,
+            start_at: now + chrono::Duration::hours(48),
+            customer_phone: "6281234567890".to_string(),
+            customer_email: "budi@example.com".to_string(),
+        };
+
+        // > 24h before start: booking_confirmed + reminder_h1 + reminder_2h (6 rows).
+        let full = plan_booking_notifications(&base_booking, now);
+        assert_eq!(full.len(), 6);
+        assert_eq!(full[0].scheduled_at, now);
+        assert_eq!(full[2].notification_type, NotificationType::ReminderH1);
+        assert_eq!(
+            full[2].scheduled_at,
+            base_booking.start_at - chrono::Duration::hours(24)
+        );
+        assert_eq!(full[4].notification_type, NotificationType::Reminder2h);
+        assert_eq!(
+            full[4].scheduled_at,
+            base_booking.start_at - chrono::Duration::hours(2)
+        );
+
+        // < 24h (e.g. 10h) and exact 24h boundary: skip reminder_h1, keep booking_confirmed + reminder_2h (4 rows).
+        for hours_ahead in [10, 24] {
+            let near = BookingStateRow {
+                start_at: now + chrono::Duration::hours(hours_ahead),
+                ..base_booking.clone()
+            };
+            let planned = plan_booking_notifications(&near, now);
+            assert_eq!(planned.len(), 4);
+            assert!(
+                planned
+                    .iter()
+                    .all(|n| n.notification_type != NotificationType::ReminderH1)
+            );
+            assert!(
+                planned
+                    .iter()
+                    .any(|n| n.notification_type == NotificationType::Reminder2h)
+            );
+        }
+
+        // <= 2h (e.g. 90m or exact 2h): skip both reminder_h1 and reminder_2h (2 rows).
+        for minutes_ahead in [90, 120] {
+            let very_near = BookingStateRow {
+                start_at: now + chrono::Duration::minutes(minutes_ahead),
+                ..base_booking.clone()
+            };
+            let planned = plan_booking_notifications(&very_near, now);
+            assert_eq!(planned.len(), 2);
+            assert!(
+                planned
+                    .iter()
+                    .all(|n| n.notification_type == NotificationType::BookingConfirmed)
+            );
+        }
+    }
+
+    #[test]
+    fn next_retry_outcome_and_error_sanitization_follow_rules() {
+        let now = Utc
+            .with_ymd_and_hms(2026, 12, 10, 2, 0, 0)
+            .single()
+            .expect("valid now");
+
+        let (a1, s1, t1) = next_retry_outcome(0, now);
+        assert_eq!(
+            (a1, s1, t1),
+            (
+                1,
+                NotificationStatus::Pending,
+                now + chrono::Duration::minutes(5)
+            )
+        );
+
+        let (a2, s2, t2) = next_retry_outcome(1, now);
+        assert_eq!(
+            (a2, s2, t2),
+            (
+                2,
+                NotificationStatus::Pending,
+                now + chrono::Duration::minutes(5)
+            )
+        );
+
+        let (a3, s3, _t3) = next_retry_outcome(2, now);
+        assert_eq!((a3, s3), (3, NotificationStatus::Failed));
+
+        let sanitized = sanitize_error_message(
+            "Provider failed sending to 6281234567890 due to\nnetwork   error",
+            "6281234567890",
+        );
+        assert!(!sanitized.contains("6281234567890"));
+        assert!(sanitized.contains("[REDACTED]"));
+        assert_eq!(
+            sanitized,
+            "Provider failed sending to [REDACTED] due to network error"
+        );
+
+        let long_raw = "x".repeat(600);
+        let truncated = sanitize_error_message(&long_raw, "budi@example.com");
+        assert_eq!(truncated.chars().count(), MAX_ERROR_MESSAGE_LEN);
+        assert!(truncated.ends_with("..."));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn schedule_booking_notifications_is_idempotent_on_duplicate_calls(pool: PgPool) {
+        let now = Utc::now();
+        let booking = insert_test_booking_row(
+            &pool,
+            "NTIDEM0001",
+            now + chrono::Duration::hours(48),
+            "confirmed",
+        )
+        .await;
+
+        let inserted_first = schedule_booking_notifications(&pool, &booking, now)
+            .await
+            .expect("first schedule should succeed");
+        let inserted_second = schedule_booking_notifications(&pool, &booking, now)
+            .await
+            .expect("duplicate schedule should be ignored");
+
+        assert_eq!(inserted_first, 6);
+        assert_eq!(inserted_second, 0);
+
+        let count = sqlx::query_scalar!(
+            "SELECT count(*) FROM notifications WHERE booking_id = $1",
+            booking.id
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("count notifications");
+        assert_eq!(count, Some(6));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn process_due_notifications_delivers_due_items_and_leaves_future_reminders(
+        pool: PgPool,
+    ) {
+        let now = Utc::now();
+        let booking = insert_test_booking_row(
+            &pool,
+            "NTDUE00001",
+            now + chrono::Duration::hours(48),
+            "confirmed",
+        )
+        .await;
+        schedule_booking_notifications(&pool, &booking, now - chrono::Duration::seconds(1))
+            .await
+            .expect("schedule notifications");
+
+        let (fonnte_url, fonnte_reqs, fonnte_handle) = spawn_scripted_mock_provider(
+            "/send",
+            vec![(
+                StatusCode::OK,
+                r#"{"status": true, "id": ["wa-1"], "process": "pending"}"#.to_string(),
+            )],
+        )
+        .await;
+        let (resend_url, resend_reqs, resend_handle) = spawn_scripted_mock_provider(
+            "/emails",
+            vec![(StatusCode::OK, r#"{"id": "email-1"}"#.to_string())],
+        )
+        .await;
+
+        let http = reqwest::Client::new();
+        let fonnte = FonnteClient::with_base_url(http.clone(), fonnte_url, "fonnte-secret");
+        let resend = ResendClient::with_base_url(
+            http,
+            resend_url,
+            "resend-secret",
+            "Studio Kami <no-reply@example.com>",
+        );
+
+        let stats = process_due_notifications(&pool, &fonnte, &resend, "http://localhost:5173")
+            .await
+            .expect("process due notifications");
+        assert_eq!(
+            stats,
+            NotificationDispatchStats {
+                picked: 2,
+                sent: 2,
+                retried: 0,
+                failed: 0,
+                skipped: 0,
+            }
+        );
+
+        assert_eq!(fonnte_reqs.lock().expect("lock").len(), 1);
+        assert_eq!(resend_reqs.lock().expect("lock").len(), 1);
+
+        let rows = sqlx::query!(
+            r#"
+            SELECT
+                type::text AS "notification_type!",
+                status::text AS "status!",
+                attempts,
+                sent_at,
+                last_error
+            FROM notifications
+            WHERE booking_id = $1
+            "#,
+            booking.id,
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("fetch notifications");
+        assert_eq!(rows.len(), 6);
+
+        let confirmed_rows: Vec<_> = rows
+            .iter()
+            .filter(|r| r.notification_type == "booking_confirmed")
+            .collect();
+        assert_eq!(confirmed_rows.len(), 2);
+        for row in confirmed_rows {
+            assert_eq!(row.status, "sent");
+            assert_eq!(row.attempts, 1);
+            assert!(row.sent_at.is_some());
+            assert!(row.last_error.is_none());
+        }
+
+        let future_rows: Vec<_> = rows
+            .iter()
+            .filter(|r| r.notification_type != "booking_confirmed")
+            .collect();
+        assert_eq!(future_rows.len(), 4);
+        for row in future_rows {
+            assert_eq!(row.status, "pending");
+            assert_eq!(row.attempts, 0);
+            assert!(row.sent_at.is_none());
+        }
+
+        fonnte_handle.abort();
+        resend_handle.abort();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn process_due_notifications_retries_with_backoff_and_stops_at_three(pool: PgPool) {
+        let now = Utc::now();
+        let booking = insert_test_booking_row(
+            &pool,
+            "NTRETRY001",
+            now + chrono::Duration::hours(1),
+            "confirmed",
+        )
+        .await;
+
+        let wa_id = sqlx::query_scalar!(
+            r#"
+            INSERT INTO notifications (booking_id, channel, type, recipient, scheduled_at)
+            VALUES ($1, 'whatsapp', 'booking_confirmed', '6281234567890', now() - interval '1 second')
+            RETURNING id
+            "#,
+            booking.id,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("insert wa notification");
+
+        let email_id = sqlx::query_scalar!(
+            r#"
+            INSERT INTO notifications (booking_id, channel, type, recipient, scheduled_at)
+            VALUES ($1, 'email', 'booking_confirmed', 'budi@example.com', now() - interval '1 second')
+            RETURNING id
+            "#,
+            booking.id,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("insert email notification");
+
+        // WA fails 3 times; Email fails once then succeeds on attempt 2.
+        let (fonnte_url, fonnte_reqs, fonnte_handle) = spawn_scripted_mock_provider(
+            "/send",
+            vec![
+                (
+                    StatusCode::OK,
+                    r#"{"status": false, "reason": "device disconnected"}"#.to_string(),
+                ),
+                (
+                    StatusCode::BAD_GATEWAY,
+                    r#"{"status": false, "reason": "upstream timeout"}"#.to_string(),
+                ),
+                (
+                    StatusCode::OK,
+                    r#"{"status": false, "reason": "still disconnected"}"#.to_string(),
+                ),
+                (
+                    StatusCode::OK,
+                    r#"{"status": true, "id": ["should-never-be-called"]}"#.to_string(),
+                ),
+            ],
+        )
+        .await;
+        let (resend_url, resend_reqs, resend_handle) = spawn_scripted_mock_provider(
+            "/emails",
+            vec![
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    r#"{"name": "server_error", "message": "temporary error"}"#.to_string(),
+                ),
+                (StatusCode::OK, r#"{"id": "email-retry-ok"}"#.to_string()),
+            ],
+        )
+        .await;
+
+        let http = reqwest::Client::new();
+        let fonnte = FonnteClient::with_base_url(http.clone(), fonnte_url, "fonnte-secret");
+        let resend = ResendClient::with_base_url(
+            http,
+            resend_url,
+            "resend-secret",
+            "Studio Kami <no-reply@example.com>",
+        );
+
+        // Attempt 1: both fail -> pending, attempts=1, scheduled_at ~ +5m.
+        let run1 = process_due_notifications(&pool, &fonnte, &resend, "http://localhost:5173")
+            .await
+            .expect("run 1");
+        assert_eq!(run1.picked, 2);
+        assert_eq!(run1.retried, 2);
+        assert_eq!(run1.failed, 0);
+
+        // Immediate re-run before 5 minutes pass must pick 0 rows.
+        let immediate_rerun =
+            process_due_notifications(&pool, &fonnte, &resend, "http://localhost:5173")
+                .await
+                .expect("immediate rerun");
+        assert_eq!(immediate_rerun.picked, 0);
+
+        let wa_after_1 = sqlx::query!(
+            r#"SELECT status::text AS "status!", attempts, scheduled_at, last_error FROM notifications WHERE id = $1"#,
+            wa_id
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("wa row after 1");
+        assert_eq!(wa_after_1.status, "pending");
+        assert_eq!(wa_after_1.attempts, 1);
+        assert!(wa_after_1.scheduled_at > Utc::now() + chrono::Duration::minutes(4));
+        assert!(
+            wa_after_1
+                .last_error
+                .as_deref()
+                .is_some_and(|e| e.contains("device disconnected"))
+        );
+
+        // Simulate 5 minutes passing: Attempt 2 -> WA fails (attempts=2), Email succeeds (sent, attempts=2).
+        sqlx::query!(
+            "UPDATE notifications SET scheduled_at = now() - interval '1 second' WHERE booking_id = $1",
+            booking.id
+        )
+        .execute(&pool)
+        .await
+        .expect("make due for attempt 2");
+
+        let run2 = process_due_notifications(&pool, &fonnte, &resend, "http://localhost:5173")
+            .await
+            .expect("run 2");
+        assert_eq!(run2.picked, 2);
+        assert_eq!(run2.sent, 1);
+        assert_eq!(run2.retried, 1);
+        assert_eq!(run2.failed, 0);
+
+        let email_after_2 = sqlx::query!(
+            r#"SELECT status::text AS "status!", attempts, sent_at, last_error FROM notifications WHERE id = $1"#,
+            email_id
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("email row after 2");
+        assert_eq!(email_after_2.status, "sent");
+        assert_eq!(email_after_2.attempts, 2);
+        assert!(email_after_2.sent_at.is_some());
+        assert!(email_after_2.last_error.is_none());
+
+        // Simulate 5 minutes passing: Attempt 3 -> WA fails and transitions permanently to failed (attempts=3).
+        sqlx::query!(
+            "UPDATE notifications SET scheduled_at = now() - interval '1 second' WHERE id = $1",
+            wa_id
+        )
+        .execute(&pool)
+        .await
+        .expect("make due for attempt 3");
+
+        let run3 = process_due_notifications(&pool, &fonnte, &resend, "http://localhost:5173")
+            .await
+            .expect("run 3");
+        assert_eq!(run3.picked, 1);
+        assert_eq!(run3.failed, 1);
+        assert_eq!(run3.retried, 0);
+
+        let wa_after_3 = sqlx::query!(
+            r#"SELECT status::text AS "status!", attempts, sent_at, last_error FROM notifications WHERE id = $1"#,
+            wa_id
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("wa row after 3");
+        assert_eq!(wa_after_3.status, "failed");
+        assert_eq!(wa_after_3.attempts, 3);
+        assert!(wa_after_3.sent_at.is_none());
+        assert!(
+            wa_after_3
+                .last_error
+                .as_deref()
+                .is_some_and(|e| e.contains("still disconnected"))
+        );
+
+        // Even if due again, retry must stop at 3.
+        sqlx::query!(
+            "UPDATE notifications SET scheduled_at = now() - interval '1 second' WHERE id = $1",
+            wa_id
+        )
+        .execute(&pool)
+        .await
+        .expect("backdate failed wa");
+        let run4 = process_due_notifications(&pool, &fonnte, &resend, "http://localhost:5173")
+            .await
+            .expect("run 4");
+        assert_eq!(run4.picked, 0);
+        assert_eq!(fonnte_reqs.lock().expect("lock").len(), 3);
+        assert_eq!(resend_reqs.lock().expect("lock").len(), 2);
+
+        fonnte_handle.abort();
+        resend_handle.abort();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn cancelled_bookings_never_send_pending_reminders(pool: PgPool) {
+        let now = Utc::now();
+        let booking_a = insert_test_booking_row(
+            &pool,
+            "NTCANC0001",
+            now + chrono::Duration::hours(48),
+            "confirmed",
+        )
+        .await;
+        let booking_b = insert_test_booking_row(
+            &pool,
+            "NTCANC0002",
+            now + chrono::Duration::hours(52),
+            "confirmed",
+        )
+        .await;
+
+        // Booking A: confirmation already sent, H-1 & 2h pending, then admin cancels booking & pending notifications.
+        schedule_booking_notifications(&pool, &booking_a, now)
+            .await
+            .expect("schedule booking_a");
+        sqlx::query!(
+            "UPDATE notifications SET status = 'sent', attempts = 1, sent_at = now() WHERE booking_id = $1 AND type = 'booking_confirmed'",
+            booking_a.id
+        )
+        .execute(&pool)
+        .await
+        .expect("mark booking_confirmed sent");
+
+        let cancelled_rows = db::notifications::cancel_pending_for_booking(
+            &pool,
+            booking_a.id,
+            "Booking dibatalkan",
+        )
+        .await
+        .expect("cancel pending notifications");
+        assert_eq!(cancelled_rows, 4);
+
+        // Booking B: booking status becomes cancelled while a due pending reminder still exists (defense in depth).
+        sqlx::query!(
+            "INSERT INTO notifications (booking_id, channel, type, recipient, scheduled_at) VALUES ($1, 'whatsapp', 'reminder_2h', '6281234567890', now() - interval '1 second')",
+            booking_b.id
+        )
+        .execute(&pool)
+        .await
+        .expect("insert pending reminder on booking_b");
+
+        sqlx::query!(
+            "UPDATE bookings SET status = 'cancelled', cancelled_at = now(), updated_at = now() WHERE id IN ($1, $2)",
+            booking_a.id,
+            booking_b.id
+        )
+        .execute(&pool)
+        .await
+        .expect("cancel bookings");
+
+        // Even if booking A reminders are backdated, only booking B's still-pending row is fetched and skipped.
+        sqlx::query!(
+            "UPDATE notifications SET scheduled_at = now() - interval '1 second' WHERE booking_id = $1",
+            booking_a.id
+        )
+        .execute(&pool)
+        .await
+        .expect("backdate booking_a notifications");
+
+        let (fonnte_url, fonnte_reqs, fonnte_handle) =
+            spawn_scripted_mock_provider("/send", vec![]).await;
+        let (resend_url, resend_reqs, resend_handle) =
+            spawn_scripted_mock_provider("/emails", vec![]).await;
+
+        let http = reqwest::Client::new();
+        let fonnte = FonnteClient::with_base_url(http.clone(), fonnte_url, "fonnte-secret");
+        let resend = ResendClient::with_base_url(
+            http,
+            resend_url,
+            "resend-secret",
+            "Studio Kami <no-reply@example.com>",
+        );
+
+        let stats = process_due_notifications(&pool, &fonnte, &resend, "http://localhost:5173")
+            .await
+            .expect("process skipped rows");
+        assert_eq!(
+            stats,
+            NotificationDispatchStats {
+                picked: 1,
+                sent: 0,
+                retried: 0,
+                failed: 0,
+                skipped: 1,
+            }
+        );
+        assert_eq!(fonnte_reqs.lock().expect("lock").len(), 0);
+        assert_eq!(resend_reqs.lock().expect("lock").len(), 0);
+
+        let booking_a_sent = sqlx::query_scalar!(
+            "SELECT count(*) FROM notifications WHERE booking_id = $1 AND status = 'sent'",
+            booking_a.id
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("count sent");
+        assert_eq!(booking_a_sent, Some(2));
+
+        let booking_a_failed = sqlx::query_scalar!(
+            "SELECT count(*) FROM notifications WHERE booking_id = $1 AND status = 'failed' AND attempts = 0",
+            booking_a.id
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("count cancelled");
+        assert_eq!(booking_a_failed, Some(4));
+
+        let booking_b_row = sqlx::query!(
+            r#"SELECT status::text AS "status!", attempts, last_error FROM notifications WHERE booking_id = $1"#,
+            booking_b.id
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("booking_b row");
+        assert_eq!(booking_b_row.status, "failed");
+        assert_eq!(booking_b_row.attempts, 0);
+        assert!(
+            booking_b_row
+                .last_error
+                .as_deref()
+                .is_some_and(|msg| msg.contains("cancelled"))
+        );
+
+        fonnte_handle.abort();
+        resend_handle.abort();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn process_due_notifications_enforces_batch_limit_of_20(pool: PgPool) {
+        let base_start = Utc::now() + chrono::Duration::hours(48);
+        for idx in 0..11 {
+            let code = format!("NTLIM{:05}", idx);
+            let booking = insert_test_booking_row(
+                &pool,
+                &code,
+                base_start + chrono::Duration::hours(idx * 2),
+                "confirmed",
+            )
+            .await;
+
+            for channel in ["whatsapp", "email"] {
+                let recipient = if channel == "whatsapp" {
+                    "6281234567890"
+                } else {
+                    "budi@example.com"
+                };
+                sqlx::query!(
+                    r#"
+                    INSERT INTO notifications (booking_id, channel, type, recipient, scheduled_at)
+                    VALUES ($1, $2::text::notification_channel, 'booking_confirmed', $3, now() - interval '1 second')
+                    "#,
+                    booking.id,
+                    channel,
+                    recipient,
+                )
+                .execute(&pool)
+                .await
+                .expect("insert due notification");
+            }
+        }
+
+        let fonnte_responses = vec![
+            (
+                StatusCode::OK,
+                r#"{"status": true, "id": ["ok"]}"#.to_string()
+            );
+            15
+        ];
+        let resend_responses = vec![(StatusCode::OK, r#"{"id": "ok"}"#.to_string()); 15];
+        let (fonnte_url, _fonnte_reqs, fonnte_handle) =
+            spawn_scripted_mock_provider("/send", fonnte_responses).await;
+        let (resend_url, _resend_reqs, resend_handle) =
+            spawn_scripted_mock_provider("/emails", resend_responses).await;
+
+        let http = reqwest::Client::new();
+        let fonnte = FonnteClient::with_base_url(http.clone(), fonnte_url, "fonnte-secret");
+        let resend = ResendClient::with_base_url(
+            http,
+            resend_url,
+            "resend-secret",
+            "Studio Kami <no-reply@example.com>",
+        );
+
+        let batch1 = process_due_notifications(&pool, &fonnte, &resend, "http://localhost:5173")
+            .await
+            .expect("batch 1");
+        assert_eq!(batch1.picked, 20);
+        assert_eq!(batch1.sent, 20);
+
+        let batch2 = process_due_notifications(&pool, &fonnte, &resend, "http://localhost:5173")
+            .await
+            .expect("batch 2");
+        assert_eq!(batch2.picked, 2);
+        assert_eq!(batch2.sent, 2);
+
+        fonnte_handle.abort();
+        resend_handle.abort();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn fetch_due_for_update_skips_locked_rows_across_concurrent_transactions(pool: PgPool) {
+        let booking = insert_test_booking_row(
+            &pool,
+            "NTSKIP0001",
+            Utc::now() + chrono::Duration::hours(48),
+            "confirmed",
+        )
+        .await;
+
+        sqlx::query!(
+            r#"
+            INSERT INTO notifications (booking_id, channel, type, recipient, scheduled_at)
+            VALUES
+                ($1, 'whatsapp', 'booking_confirmed', '6281234567890', now() - interval '1 second'),
+                ($1, 'email', 'booking_confirmed', 'budi@example.com', now() - interval '1 second')
+            "#,
+            booking.id,
+        )
+        .execute(&pool)
+        .await
+        .expect("insert due notifications");
+
+        let mut tx1 = pool.begin().await.expect("begin tx1");
+        let locked_by_tx1 = db::notifications::fetch_due_for_update(&mut *tx1)
+            .await
+            .expect("tx1 fetch due");
+        assert_eq!(locked_by_tx1.len(), 2);
+
+        let mut tx2 = pool.begin().await.expect("begin tx2");
+        let locked_by_tx2 = db::notifications::fetch_due_for_update(&mut *tx2)
+            .await
+            .expect("tx2 fetch due should skip locked rows");
+        assert!(locked_by_tx2.is_empty());
+
+        tx2.commit().await.expect("commit tx2");
+        tx1.commit().await.expect("commit tx1");
     }
 }

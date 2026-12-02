@@ -82,6 +82,7 @@ mod tests {
             admin_token: "test-admin-token".to_string(),
             database_url: "postgres://studio:studio@localhost:5432/studio_booking".to_string(),
             midtrans_server_key: "SB-Mid-server-mock-key".to_string(),
+            midtrans_signature_key: None,
             midtrans_is_production: false,
             fonnte_token: String::new(),
             resend_api_key: String::new(),
@@ -169,8 +170,11 @@ mod tests {
         (format!("http://{addr}"), handle)
     }
 
-    async fn spawn_test_server(pool: PgPool) -> (SocketAddr, JoinHandle<()>) {
-        let state = AppState::new(pool, test_config()).expect("state should construct");
+    async fn spawn_test_server_with_config(
+        pool: PgPool,
+        config: Config,
+    ) -> (SocketAddr, JoinHandle<()>) {
+        let state = AppState::new(pool, config).expect("state should construct");
         let app = router(state).expect("router should build");
 
         let listener = TcpListener::bind("127.0.0.1:0")
@@ -185,6 +189,10 @@ mod tests {
         });
 
         (addr, server)
+    }
+
+    async fn spawn_test_server(pool: PgPool) -> (SocketAddr, JoinHandle<()>) {
+        spawn_test_server_with_config(pool, test_config()).await
     }
 
     async fn spawn_test_server_with_midtrans(
@@ -1301,6 +1309,46 @@ mod tests {
         assert_eq!(after_dups.payment_status, "settlement");
         assert_eq!(after_dups.paid_at, Some(first_paid_at));
 
+        // Settlement scheduled 6 notifications (confirmed, H-1, 2h across WA+email) and duplicates did not multiply them.
+        let scheduled_notifications = sqlx::query!(
+            r#"
+            SELECT
+                n.channel::text AS "channel!",
+                n.type::text AS "notification_type!",
+                n.status::text AS "status!",
+                n.recipient
+            FROM notifications n
+            INNER JOIN bookings b ON b.id = n.booking_id
+            WHERE b.code = $1
+            ORDER BY n.type, n.channel
+            "#,
+            code,
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("scheduled notifications");
+        assert_eq!(scheduled_notifications.len(), 6);
+        assert!(
+            scheduled_notifications
+                .iter()
+                .all(|n| n.status == "pending")
+        );
+        assert!(
+            scheduled_notifications
+                .iter()
+                .any(|n| n.channel == "whatsapp"
+                    && n.notification_type == "booking_confirmed"
+                    && n.recipient == "6281234567890")
+        );
+        assert!(scheduled_notifications.iter().any(|n| n.channel == "email"
+            && n.notification_type == "reminder_h1"
+            && n.recipient == "budi@example.com"));
+        assert!(
+            scheduled_notifications
+                .iter()
+                .any(|n| n.channel == "whatsapp" && n.notification_type == "reminder_2h")
+        );
+
         server.abort();
         midtrans_handle.abort();
     }
@@ -1547,5 +1595,229 @@ mod tests {
 
         server.abort();
         midtrans_handle.abort();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn midtrans_webhook_skips_h1_and_2h_reminders_when_booking_is_near(pool: PgPool) {
+        let (addr, server) = spawn_test_server(pool.clone()).await;
+        let client = reqwest::Client::new();
+        let server_key = test_config().midtrans_server_key;
+
+        // 1. Booking 10h ahead (< 24h, > 2h): schedules booking_confirmed + reminder_2h (4 rows), skips reminder_h1.
+        let code_10h = "NEAR10H001";
+        let start_10h = Utc::now() + Duration::hours(10);
+        let end_10h = start_10h + Duration::hours(2);
+        let booking_10h_id = sqlx::query_scalar!(
+            r#"
+            INSERT INTO bookings (
+                code, customer_name, customer_phone, customer_email,
+                start_at, end_at, duration_hours, total_amount, status, expires_at
+            )
+            VALUES (
+                $1, 'Budi Santoso', '6281234567890', 'budi@example.com',
+                $2, $3, 2, 200000, 'pending_payment', now() + interval '15 minutes'
+            )
+            RETURNING id
+            "#,
+            code_10h,
+            start_10h,
+            end_10h,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("insert 10h booking");
+
+        let order_10h = format!("BK-{code_10h}");
+        sqlx::query!(
+            r#"
+            INSERT INTO payments (booking_id, midtrans_order_id, gross_amount, expires_at)
+            VALUES ($1, $2, 200000, now() + interval '15 minutes')
+            "#,
+            booking_10h_id,
+            order_10h,
+        )
+        .execute(&pool)
+        .await
+        .expect("insert 10h payment");
+
+        let sig_10h = sign_midtrans_webhook(&order_10h, "200", "200000.00", &server_key);
+        let resp_10h = client
+            .post(format!("http://{addr}/api/payments/midtrans/notification"))
+            .json(&json!({
+                "order_id": order_10h,
+                "status_code": "200",
+                "gross_amount": "200000.00",
+                "transaction_status": "settlement",
+                "signature_key": sig_10h
+            }))
+            .send()
+            .await
+            .expect("10h settlement webhook");
+        assert_eq!(resp_10h.status(), StatusCode::OK);
+
+        let types_10h = sqlx::query_scalar!(
+            r#"SELECT DISTINCT type::text AS "t!" FROM notifications WHERE booking_id = $1 ORDER BY 1"#,
+            booking_10h_id
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("10h notification types");
+        assert_eq!(types_10h, vec!["booking_confirmed", "reminder_2h"]);
+
+        // 2. Booking 90m ahead (< 2h): schedules only booking_confirmed (2 rows), skips reminder_h1 & reminder_2h.
+        let code_90m = "NEAR90M001";
+        let start_90m = Utc::now() + Duration::minutes(90);
+        let end_90m = start_90m + Duration::hours(1);
+        let booking_90m_id = sqlx::query_scalar!(
+            r#"
+            INSERT INTO bookings (
+                code, customer_name, customer_phone, customer_email,
+                start_at, end_at, duration_hours, total_amount, status, expires_at
+            )
+            VALUES (
+                $1, 'Siti Aminah', '6289876543210', 'siti@example.com',
+                $2, $3, 1, 100000, 'pending_payment', now() + interval '15 minutes'
+            )
+            RETURNING id
+            "#,
+            code_90m,
+            start_90m,
+            end_90m,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("insert 90m booking");
+
+        let order_90m = format!("BK-{code_90m}");
+        sqlx::query!(
+            r#"
+            INSERT INTO payments (booking_id, midtrans_order_id, gross_amount, expires_at)
+            VALUES ($1, $2, 100000, now() + interval '15 minutes')
+            "#,
+            booking_90m_id,
+            order_90m,
+        )
+        .execute(&pool)
+        .await
+        .expect("insert 90m payment");
+
+        let sig_90m = sign_midtrans_webhook(&order_90m, "200", "100000.00", &server_key);
+        let resp_90m = client
+            .post(format!("http://{addr}/api/payments/midtrans/notification"))
+            .json(&json!({
+                "order_id": order_90m,
+                "status_code": "200",
+                "gross_amount": "100000.00",
+                "transaction_status": "settlement",
+                "signature_key": sig_90m
+            }))
+            .send()
+            .await
+            .expect("90m settlement webhook");
+        assert_eq!(resp_90m.status(), StatusCode::OK);
+
+        let rows_90m = sqlx::query_scalar!(
+            r#"SELECT type::text AS "t!" FROM notifications WHERE booking_id = $1 ORDER BY 1"#,
+            booking_90m_id
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("90m notification types");
+        assert_eq!(rows_90m, vec!["booking_confirmed", "booking_confirmed"]);
+
+        server.abort();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn midtrans_webhook_uses_dedicated_signature_key_when_configured(pool: PgPool) {
+        let mut config = test_config();
+        config.midtrans_signature_key = Some("SB-Mid-signature-secret-only".to_string());
+        let server_key = config.midtrans_server_key.clone();
+        let signature_secret = config
+            .midtrans_signature_key
+            .clone()
+            .expect("signature secret");
+
+        let (addr, server) = spawn_test_server_with_config(pool.clone(), config).await;
+        let client = reqwest::Client::new();
+
+        let code = "SIGKEY0001";
+        let start_at = Utc::now() + Duration::hours(48);
+        let end_at = start_at + Duration::hours(1);
+        let booking_id = sqlx::query_scalar!(
+            r#"
+            INSERT INTO bookings (
+                code, customer_name, customer_phone, customer_email,
+                start_at, end_at, duration_hours, total_amount, status, expires_at
+            )
+            VALUES (
+                $1, 'Budi Santoso', '6281234567890', 'budi@example.com',
+                $2, $3, 1, 100000, 'pending_payment', now() + interval '15 minutes'
+            )
+            RETURNING id
+            "#,
+            code,
+            start_at,
+            end_at,
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("insert booking");
+
+        let order_id = format!("BK-{code}");
+        sqlx::query!(
+            r#"
+            INSERT INTO payments (booking_id, midtrans_order_id, gross_amount, expires_at)
+            VALUES ($1, $2, 100000, now() + interval '15 minutes')
+            "#,
+            booking_id,
+            order_id,
+        )
+        .execute(&pool)
+        .await
+        .expect("insert payment");
+
+        // Signed with Server Key instead of dedicated Signature Secret Key -> 401.
+        let wrong_sig = sign_midtrans_webhook(&order_id, "200", "100000.00", &server_key);
+        let wrong_resp = client
+            .post(format!("http://{addr}/api/payments/midtrans/notification"))
+            .json(&json!({
+                "order_id": order_id,
+                "status_code": "200",
+                "gross_amount": "100000.00",
+                "transaction_status": "settlement",
+                "signature_key": wrong_sig
+            }))
+            .send()
+            .await
+            .expect("wrong sig webhook");
+        assert_eq!(wrong_resp.status(), StatusCode::UNAUTHORIZED);
+
+        // Signed with dedicated Signature Secret Key -> 200 and confirms booking.
+        let valid_sig = sign_midtrans_webhook(&order_id, "200", "100000.00", &signature_secret);
+        let valid_resp = client
+            .post(format!("http://{addr}/api/payments/midtrans/notification"))
+            .json(&json!({
+                "order_id": order_id,
+                "status_code": "200",
+                "gross_amount": "100000.00",
+                "transaction_status": "settlement",
+                "signature_key": valid_sig
+            }))
+            .send()
+            .await
+            .expect("valid sig webhook");
+        assert_eq!(valid_resp.status(), StatusCode::OK);
+
+        let status = sqlx::query_scalar!(
+            r#"SELECT status::text AS "status!" FROM bookings WHERE id = $1"#,
+            booking_id
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("booking status");
+        assert_eq!(status, "confirmed");
+
+        server.abort();
     }
 }

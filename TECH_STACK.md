@@ -93,6 +93,8 @@ POSTGRES_DB=studio_booking
 
 # Midtrans
 MIDTRANS_SERVER_KEY=
+# Opsional: isi jika dashboard Midtrans memiliki Signature Secret Key terpisah
+MIDTRANS_SIGNATURE_KEY=
 MIDTRANS_IS_PRODUCTION=false
 
 # Fonnte
@@ -135,6 +137,6 @@ EMAIL_FROM="Studio <no-reply@domainkamu.com>"
 
 **Midtrans**
 - QRIS lewat **Core API** `POST /v2/charge`, bukan Snap.
-- Signature webhook: `SHA512(order_id + status_code + gross_amount + ServerKey)` (string digabung, hasil hex).
+- Signature webhook: `SHA512(order_id + status_code + gross_amount + SecretKey)` (string digabung, hasil hex; `SecretKey` memakai `MIDTRANS_SIGNATURE_KEY` bila diisi, atau fallback ke `MIDTRANS_SERVER_KEY`).
 - Gunakan `custom_expiry` agar sesuai batas bayar 15 menit.
 - `gross_amount` untuk IDR berupa angka bulat.

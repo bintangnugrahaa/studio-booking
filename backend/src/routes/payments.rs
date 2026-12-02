@@ -20,7 +20,7 @@ pub async fn midtrans_notification(
 
     let response = services::payment::handle_midtrans_notification(
         &state.pool,
-        &state.config.midtrans_server_key,
+        state.config.midtrans_webhook_secret(),
         raw_payload,
     )
     .await?;

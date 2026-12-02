@@ -15,6 +15,7 @@ pub struct Config {
     pub admin_token: String,
     pub database_url: String,
     pub midtrans_server_key: String,
+    pub midtrans_signature_key: Option<String>,
     pub midtrans_is_production: bool,
     pub fonnte_token: String,
     pub resend_api_key: String,
@@ -31,6 +32,7 @@ impl fmt::Debug for Config {
             .field("admin_token", &"[REDACTED]")
             .field("database_url", &"[REDACTED]")
             .field("midtrans_server_key", &"[REDACTED]")
+            .field("midtrans_signature_key", &"[REDACTED]")
             .field("midtrans_is_production", &self.midtrans_is_production)
             .field("fonnte_token", &"[REDACTED]")
             .field("resend_api_key", &"[REDACTED]")
@@ -48,6 +50,17 @@ impl Config {
     #[allow(dead_code)] // Used by runtime environment checks in upcoming tasks.
     pub fn is_production(&self) -> bool {
         self.app_env.eq_ignore_ascii_case("production")
+    }
+
+    /// Return the secret used to verify Midtrans webhook `signature_key`.
+    ///
+    /// Uses `MIDTRANS_SIGNATURE_KEY` when configured (for dashboards with a dedicated
+    /// Signature Secret Key), falling back to `MIDTRANS_SERVER_KEY`.
+    pub fn midtrans_webhook_secret(&self) -> &str {
+        self.midtrans_signature_key
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&self.midtrans_server_key)
     }
 
     fn from_lookup<F>(lookup: F) -> anyhow::Result<Self>
@@ -90,6 +103,7 @@ impl Config {
 
         let midtrans_server_key =
             integration_secret(&lookup, "MIDTRANS_SERVER_KEY", is_production)?;
+        let midtrans_signature_key = optional_non_empty(&lookup, "MIDTRANS_SIGNATURE_KEY");
         let fonnte_token = integration_secret(&lookup, "FONNTE_TOKEN", is_production)?;
         let resend_api_key = integration_secret(&lookup, "RESEND_API_KEY", is_production)?;
 
@@ -101,6 +115,7 @@ impl Config {
             admin_token,
             database_url,
             midtrans_server_key,
+            midtrans_signature_key,
             midtrans_is_production,
             fonnte_token,
             resend_api_key,
@@ -237,11 +252,33 @@ mod tests {
     fn debug_output_redacts_secrets() {
         let mut env = base_env();
         env.insert("MIDTRANS_SERVER_KEY", "super-secret-midtrans");
+        env.insert("MIDTRANS_SIGNATURE_KEY", "super-secret-signature");
         let cfg = Config::from_lookup(lookup_map(&env)).expect("config should load");
         let dbg = format!("{cfg:?}");
 
         assert!(!dbg.contains("secret-admin-token"));
         assert!(!dbg.contains("super-secret-midtrans"));
+        assert!(!dbg.contains("super-secret-signature"));
         assert!(!dbg.contains("postgres://"));
+    }
+
+    #[test]
+    fn midtrans_webhook_secret_prefers_signature_key_and_falls_back_to_server_key() {
+        let mut env = base_env();
+        env.insert("MIDTRANS_SERVER_KEY", "server-key-only");
+        let cfg_without_sig = Config::from_lookup(lookup_map(&env)).expect("config without sig");
+        assert_eq!(cfg_without_sig.midtrans_signature_key, None);
+        assert_eq!(cfg_without_sig.midtrans_webhook_secret(), "server-key-only");
+
+        env.insert("MIDTRANS_SIGNATURE_KEY", "dedicated-signature-key");
+        let cfg_with_sig = Config::from_lookup(lookup_map(&env)).expect("config with sig");
+        assert_eq!(
+            cfg_with_sig.midtrans_signature_key.as_deref(),
+            Some("dedicated-signature-key")
+        );
+        assert_eq!(
+            cfg_with_sig.midtrans_webhook_secret(),
+            "dedicated-signature-key"
+        );
     }
 }

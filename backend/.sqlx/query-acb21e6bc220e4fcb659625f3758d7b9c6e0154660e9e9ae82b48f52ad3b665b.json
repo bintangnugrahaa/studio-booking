@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE notifications\n        SET\n            status = 'sent',\n            attempts = attempts + 1,\n            last_error = NULL,\n            sent_at = now(),\n            updated_at = now()\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "acb21e6bc220e4fcb659625f3758d7b9c6e0154660e9e9ae82b48f52ad3b665b"
+}

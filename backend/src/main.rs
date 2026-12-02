@@ -57,10 +57,10 @@ async fn main() -> anyhow::Result<()> {
         .context("Failed to run database migrations")?;
 
     let port = config.backend_port;
-    let mut scheduler = jobs::start_scheduler(pool.clone())
+    let state = AppState::new(pool, config)?;
+    let mut scheduler = jobs::start_scheduler(state.clone())
         .await
         .context("Failed to start background job scheduler")?;
-    let state = AppState::new(pool, config)?;
     let app = routes::router(state)?;
 
     let listener = TcpListener::bind(("0.0.0.0", port))

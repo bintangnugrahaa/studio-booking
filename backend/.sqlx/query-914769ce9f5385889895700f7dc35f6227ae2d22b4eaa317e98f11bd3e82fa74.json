@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO notifications (booking_id, channel, type, recipient, scheduled_at)\n        SELECT\n            u.booking_id,\n            u.channel::notification_channel,\n            u.notification_type::notification_type,\n            u.recipient,\n            u.scheduled_at\n        FROM UNNEST(\n            $1::uuid[],\n            $2::text[],\n            $3::text[],\n            $4::text[],\n            $5::timestamptz[]\n        ) AS u(booking_id, channel, notification_type, recipient, scheduled_at)\n        ON CONFLICT (booking_id, channel, type) DO NOTHING\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "TimestamptzArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "914769ce9f5385889895700f7dc35f6227ae2d22b4eaa317e98f11bd3e82fa74"
+}

@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            INSERT INTO notifications (booking_id, channel, type, recipient, scheduled_at)\n            VALUES\n                ($1, 'whatsapp', 'booking_confirmed', '6281234567890', now() - interval '1 second'),\n                ($1, 'email', 'booking_confirmed', 'budi@example.com', now() - interval '1 second')\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5f80f4d105b17bfff5c7deae5beaaf3254da78a20d58cbe9de5fdd8683bdf8f6"
+}

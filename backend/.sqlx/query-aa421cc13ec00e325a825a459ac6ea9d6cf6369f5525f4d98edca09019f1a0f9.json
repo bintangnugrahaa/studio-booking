@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        UPDATE notifications\n        SET\n            status = $2,\n            attempts = $3,\n            scheduled_at = $4,\n            last_error = $5,\n            updated_at = now()\n        WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        {
+          "Custom": {
+            "name": "notification_status",
+            "kind": {
+              "Enum": [
+                "pending",
+                "sent",
+                "failed"
+              ]
+            }
+          }
+        },
+        "Int2",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "aa421cc13ec00e325a825a459ac6ea9d6cf6369f5525f4d98edca09019f1a0f9"
+}

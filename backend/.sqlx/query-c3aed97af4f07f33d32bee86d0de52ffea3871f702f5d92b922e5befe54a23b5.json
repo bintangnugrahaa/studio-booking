@@ -1,0 +1,119 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            n.id,\n            n.booking_id,\n            n.channel AS \"channel: NotificationChannel\",\n            n.type AS \"notification_type: NotificationType\",\n            n.recipient,\n            n.attempts,\n            b.status AS \"booking_status: BookingStatus\",\n            b.code AS booking_code,\n            b.customer_name,\n            b.start_at,\n            b.end_at,\n            b.duration_hours\n        FROM notifications n\n        INNER JOIN bookings b ON b.id = n.booking_id\n        WHERE n.status = 'pending'\n          AND n.scheduled_at <= now()\n          AND n.attempts < 3\n        ORDER BY n.scheduled_at ASC\n        LIMIT 20\n        FOR UPDATE OF n SKIP LOCKED\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "booking_id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 2,
+        "name": "channel: NotificationChannel",
+        "type_info": {
+          "Custom": {
+            "name": "notification_channel",
+            "kind": {
+              "Enum": [
+                "whatsapp",
+                "email"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "notification_type: NotificationType",
+        "type_info": {
+          "Custom": {
+            "name": "notification_type",
+            "kind": {
+              "Enum": [
+                "booking_confirmed",
+                "reminder_h1",
+                "reminder_2h"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "recipient",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "attempts",
+        "type_info": "Int2"
+      },
+      {
+        "ordinal": 6,
+        "name": "booking_status: BookingStatus",
+        "type_info": {
+          "Custom": {
+            "name": "booking_status",
+            "kind": {
+              "Enum": [
+                "pending_payment",
+                "confirmed",
+                "expired",
+                "cancelled"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "booking_code",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "customer_name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 9,
+        "name": "start_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 10,
+        "name": "end_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 11,
+        "name": "duration_hours",
+        "type_info": "Int2"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c3aed97af4f07f33d32bee86d0de52ffea3871f702f5d92b922e5befe54a23b5"
+}

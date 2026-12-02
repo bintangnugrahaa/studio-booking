@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT\n            b.id,\n            b.code,\n            b.status AS \"status: BookingStatus\",\n            b.start_at,\n            b.customer_phone,\n            b.customer_email\n        FROM bookings b\n        INNER JOIN payments p ON p.booking_id = b.id\n        WHERE p.midtrans_order_id = $1\n        FOR UPDATE OF b\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid"
+      },
+      {
+        "ordinal": 1,
+        "name": "code",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 2,
+        "name": "status: BookingStatus",
+        "type_info": {
+          "Custom": {
+            "name": "booking_status",
+            "kind": {
+              "Enum": [
+                "pending_payment",
+                "confirmed",
+                "expired",
+                "cancelled"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "start_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 4,
+        "name": "customer_phone",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 5,
+        "name": "customer_email",
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f7b9042387baa32ad1a9d448dc6d3506c484638d5fda4be137b0e7e87dea2e02"
+}

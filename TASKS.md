@@ -9,16 +9,11 @@ Terakhir diperbarui: 2026-12-02
 
 ## 🔄 Doing
 
-_(kosong — lanjut ke T4-03)_
+_(kosong — lanjut ke T5-01)_
 
 ---
 
 ## 📋 To Do
-
-### Fase 4 — Notifikasi
-- [ ] **T4-03** Pembuatan baris `notifications` saat booking `confirmed` (konfirmasi, H-1, 2 jam; lewati yang sudah lewat)
-- [ ] **T4-04** Job pengirim notifikasi (tiap menit): kirim yang jatuh tempo, retry maks. 3×, lewati jika booking tidak `confirmed`
-- [ ] **T4-06** Test aturan reminder (booking < 24 jam, pembatalan, retry)
 
 ### Fase 5 — Frontend Pelanggan
 - [ ] **T5-01** Layout, tema & token sesuai `DESIGN.md`, komponen dasar shadcn
@@ -72,7 +67,10 @@ _(kosong — lanjut ke T4-03)_
 - [x] **T3-05** Job expire booking (tiap menit): `pending_payment` lewat `expires_at` → `expired`
 - [x] **T4-01** Klien Fonnte (`integrations/fonnte.rs`)
 - [x] **T4-02** Klien Resend (`integrations/resend.rs`)
+- [x] **T4-03** Pembuatan baris `notifications` saat booking `confirmed` (konfirmasi, H-1, 2 jam; lewati yang sudah lewat)
+- [x] **T4-04** Job pengirim notifikasi (tiap menit): kirim yang jatuh tempo, retry maks. 3×, lewati jika booking tidak `confirmed`
 - [x] **T4-05** Template pesan WA & email (Bahasa Indonesia, ringkas)
+- [x] **T4-06** Test aturan reminder (booking < 24 jam, pembatalan, retry)
 
 ---
 
@@ -102,3 +100,4 @@ _Tulis keputusan penting, blocker, atau hal yang perlu diingat sesi berikutnya. 
 - `2026-12-02` — `T3-01` dan `T3-02` selesai. Menambahkan klien Midtrans QRIS (`integrations/midtrans.rs`, Basic Auth, `custom_expiry` 15 menit, tanpa SDK), mengintegrasikan charge ke `POST /api/bookings` (simpan baris `payments` `pending`, otomatis batalkan booking dengan alasan `"payment provider error"` → `502 PAYMENT_PROVIDER_ERROR` bila charge gagal), serta memperbarui `.sqlx/` dan test mock. Terverifikasi lulus seluruh cek kualitas (`fmt`, `clippy`, 42 test, `SQLX_OFFLINE=true`) dan uji coba live ke Midtrans Sandbox (`POST /api/bookings` mengembalikan `201` dengan `qr_url` PNG `200` + `qr_string`, dan `GET /api/bookings/{code}` mengembalikan `qr_url`/`qr_string` hanya saat `pending`).
 - `2026-12-02` — `T3-03`, `T3-04`, dan `T3-05` selesai. Menambahkan `sha2` (`0.11.3`), `hex` (`0.4.3`), dan `tokio-cron-scheduler` (`0.15.1`; `TECH_STACK.md` diperbarui dari `0.14` → `0.15` sesuai persetujuan). Mengimplementasikan `POST /api/payments/midtrans/notification` (verifikasi `signature_key` SHA-512 constant-time, lock baris `bookings` → `payments` `FOR UPDATE`, simpan `raw_notification` & `paid_at`, idempoten untuk duplikat/status final, placeholder `TODO(T4-03)`), serta scheduler `expire_bookings` tiap menit (`"0 * * * * *"`) yang dijalankan dari `main.rs`. Cache `.sqlx/` diperbarui. Cek manual bayar QR di Midtrans Sandbox via tunnel + Notification URL menunggu uji langsung oleh pemilik repo.
 - `2026-12-02` — `T4-01`, `T4-02`, dan `T4-05` selesai. Mengimplementasikan klien Fonnte (`integrations/fonnte.rs`, `POST /send` form-urlencoded dengan header `Authorization` langsung dan penolakan saat HTTP 200 bernilai `status: false`), klien Resend (`integrations/resend.rs`, `POST /emails` JSON dengan Bearer token + `User-Agent`), enum `models/notification.rs`, helper WIB Indonesia (`util/time.rs`), dan template WA + email HTML/teks (`services/notification.rs`). Seluruh cek kualitas (`fmt`, `clippy`, 59 unit/mock test + 5 integration test, `SQLX_OFFLINE=true`) dan uji kirim nyata `manual_send_whatsapp_and_email_from_env` ke Fonnte & Resend lulus (catatan dev: sebelum domain diverifikasi di Resend, `EMAIL_FROM` sandbox memakai `onboarding@resend.dev` ke email akun Resend terdaftar).
+- `2026-12-02` — `T4-03`, `T4-04`, dan `T4-06` selesai, ditambah dukungan env opsional `MIDTRANS_SIGNATURE_KEY` di `config.rs`, `routes/payments.rs`, `.env.example`, `TECH_STACK.md`, dan `API.md` agar verifikasi webhook memakai **Signature Secret Key** terpisah (dari Midtrans Dashboard *Settings > Access Keys*) bila diisi dan fallback ke `MIDTRANS_SERVER_KEY` bila kosong. Menambahkan `db/notifications.rs` (`insert_notifications_idempotent`, `fetch_due_for_update` `LIMIT 20 FOR UPDATE OF n SKIP LOCKED`, `mark_sent`, `mark_retry_or_failed`, `mark_skipped_failed`, `cancel_pending_for_booking`), penjadwalan `booking_confirmed`/`reminder_h1`/`reminder_2h` di transaksi webhook `services/payment.rs`, worker `services/notification::process_due_notifications` (jeda retry 5 menit maks. 3×, lewati & tandai `failed` jika booking tidak `confirmed`, redaksi penerima dari `last_error` & log), serta job `jobs/send_notifications.rs` tiap menit (`"0 * * * * *"`). Cache `.sqlx/` diperbarui dan terverifikasi lulus uji end-to-end live Midtrans Sandbox → webhook → `confirmed` → konfirmasi WA (Fonnte) & email (Resend) masuk.

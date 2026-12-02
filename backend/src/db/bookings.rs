@@ -180,7 +180,10 @@ pub async fn find_state_by_order_id_for_update<'e, E: PgExecutor<'e>>(
         SELECT
             b.id,
             b.code,
-            b.status AS "status: BookingStatus"
+            b.status AS "status: BookingStatus",
+            b.start_at,
+            b.customer_phone,
+            b.customer_email
         FROM bookings b
         INNER JOIN payments p ON p.booking_id = b.id
         WHERE p.midtrans_order_id = $1
