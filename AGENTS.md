@@ -72,11 +72,16 @@ npm install
 npm run dev
 ```
 
-Jalankan semuanya via Docker:
+Jalankan semuanya via Docker (frontend di `http://localhost:8081`, backend internal di port `8080` di-proxy lewat `/api/`, PostgreSQL di `localhost:5432`):
 
 ```bash
 docker compose up --build
+
+# Atau mulai ulang bersih dari volume database kosong
+docker compose down -v && docker compose up --build
 ```
+
+> Catatan Docker: `docker-compose.yml` otomatis mengarahkan `DATABASE_URL` container `backend` ke service `db:5432`, sehingga `.env` lokal (`localhost:5432`) tetap bisa dipakai. Jika ingin tautan booking di notifikasi WA/email memakai URL Docker lokal, atur `PUBLIC_BASE_URL=http://localhost:8081` (dan `FRONTEND_ORIGIN=http://localhost:8081`) di `.env`.
 
 ### Cek kualitas (jalankan sebelum menandai tugas Done)
 
@@ -94,7 +99,7 @@ npm run build
 ```
 
 ### Webhook Midtrans saat development
-Midtrans butuh URL publik. Gunakan tunnel (mis. `cloudflared` atau `ngrok`) ke `localhost:8080`, lalu isi **Payment Notification URL** di dashboard Midtrans Sandbox dengan `https://<tunnel>/api/payments/midtrans/notification`.
+Midtrans butuh URL publik. Gunakan tunnel (mis. `cloudflared` atau `ngrok`) ke `localhost:8080` (jika backend dijalankan lokal) atau `localhost:8081` (jika menjalankan stack penuh via Docker Compose), lalu isi **Payment Notification URL** di dashboard Midtrans Sandbox dengan `https://<tunnel>/api/payments/midtrans/notification`.
 
 ---
 

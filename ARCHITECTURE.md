@@ -39,6 +39,7 @@ studio-booking/
 │   ├── Cargo.toml
 │   ├── Cargo.lock
 │   ├── Dockerfile
+│   ├── .dockerignore
 │   ├── .sqlx/                      # hasil `cargo sqlx prepare` (commit)
 │   ├── migrations/                 # SQL migrasi berurutan: 0001_*.sql, 0002_*.sql
 │   └── src/
@@ -96,6 +97,7 @@ studio-booking/
     ├── package.json
     ├── package-lock.json
     ├── Dockerfile
+    ├── .dockerignore
     ├── nginx.conf
     ├── vite.config.ts
     ├── components.json             # konfigurasi shadcn
@@ -224,4 +226,4 @@ Pengambilan baris notifikasi memakai `FOR UPDATE SKIP LOCKED` agar aman jika pro
 | Lokal | Docker Compose `db` | Sandbox | Webhook via tunnel |
 | Production | Postgres terkelola / container | Production key | HTTPS wajib, set Notification URL |
 
-Port default: backend `8080`, frontend dev `5173`, PostgreSQL `5432`.
+Port default: backend `8080` (internal di Docker), frontend dev `5173`, frontend Docker `8081`, PostgreSQL `5432`.
