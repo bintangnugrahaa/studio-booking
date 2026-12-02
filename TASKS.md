@@ -9,14 +9,13 @@ Terakhir diperbarui: 2026-12-02
 
 ## 🔄 Doing
 
-_(kosong — lanjut ke T7-03)_
+_(kosong — lanjut ke T7-04)_
 
 ---
 
 ## 📋 To Do
 
 ### Fase 7 — Rilis
-- [ ] **T7-03** CI GitHub Actions: fmt, clippy, test, lint, build
 - [ ] **T7-04** Uji end-to-end di Midtrans Sandbox (bayar, webhook, notifikasi)
 - [ ] **T7-05** README singkat + panduan deploy + checklist go-live (kunci production Midtrans, domain email Resend, perangkat Fonnte tersambung)
 
@@ -67,6 +66,7 @@ _(kosong — lanjut ke T7-03)_
 - [x] **T6-06** Frontend `/admin/blocks`: kelola blokir slot
 - [x] **T7-01** Dockerfile backend (multi-stage, `SQLX_OFFLINE=true`) dan frontend (build statis + nginx)
 - [x] **T7-02** `docker compose up --build` jalan penuh dari nol
+- [x] **T7-03** CI GitHub Actions: fmt, clippy, test, lint, build
 
 ---
 
@@ -102,3 +102,4 @@ _Tulis keputusan penting, blocker, atau hal yang perlu diingat sesi berikutnya. 
 - `2026-12-02` — `T6-01` s.d. `T6-04` selesai (seluruh API Admin Backend tuntas). Menambahkan `middleware/admin_auth.rs` (verifikasi `Authorization: Bearer <ADMIN_TOKEN>` constant-time via SHA-256 + length check, diterapkan khusus pada sub-router `/api/admin`), `models/admin.rs`, `services/admin.rs`, `routes/admin.rs`, serta query admin di `db/{bookings,payments,notifications,blocked_slots}.rs`. Endpoint `POST /api/admin/bookings/{id}/cancel` hanya mengizinkan `pending_payment`/`confirmed`, membatalkan notifikasi `pending` via `cancel_pending_for_booking`, tanpa refund otomatis. `POST /api/admin/blocked-slots` memakai transaksi + `acquire_slot_lock` yang sama dengan pembuatan booking dan memetakan overlap booking aktif atau blokir lain ke `409 SLOT_TAKEN`. `ARCHITECTURE.md` dan cache `.sqlx/` diperbarui; `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (78 unit/route test + 5 integration test `db_constraints`), dan `SQLX_OFFLINE=true cargo check --all-targets` lulus seluruhnya.
 - `2026-12-02` — `T6-05` dan `T6-06` selesai (seluruh Fase 6 Admin tuntas). Menambahkan `shadcn` `table`, `lib/adminAuth.ts` (`sessionStorage`), `api/admin.ts` (otomatis menyisipkan `Authorization: Bearer` & redirect `/admin` pada `401`), `hooks/useAdmin{Auth,Bookings,Blocks}.ts`, `AdminLayout.tsx` (`max-w-5xl`, tab Booking & Blokir Jadwal, tombol Keluar), `AdminLoginPage.tsx`, `AdminBookingsPage.tsx` (`Table` desktop → kartu mobile, filter tanggal & status, paginasi, `AdminBookingDetailDialog.tsx` + `AlertDialog` batalkan dengan alasan opsional), dan `AdminBlocksPage.tsx` (daftar blokir, form tambah tanggal/jam mulai/jam selesai/alasan, penanganan `409 SLOT_TAKEN`, hapus dengan `AlertDialog`). `ARCHITECTURE.md` diperbarui; `npm run lint` (0 error) dan `npm run build` (`tsc -b && vite build`) lulus, serta seluruh alur admin end-to-end (login, daftar/detail/batalkan booking, blokir/hapus slot, `409 SLOT_TAKEN`, `401` redirect, keluar, layar 360px) terverifikasi lulus 100% di browser oleh pemilik repo.
 - `2026-12-02` — `T7-01` dan `T7-02` selesai. Menambahkan `backend/Dockerfile` (multi-stage `rust:1-bookworm` dengan `SQLX_OFFLINE=true` & `.sqlx/` → `debian:bookworm-slim` 142MB berjalan sebagai user non-root `app` UID `10001` dengan `ca-certificates`, migrasi otomatis saat startup), `frontend/Dockerfile` (`node:22-alpine` → `nginx:alpine` 103MB), `frontend/nginx.conf` (fallback SPA `try_files $uri $uri/ /index.html` + proxy `/api/` ke `backend:8080` memakai `resolver 127.0.0.11`), `.dockerignore` di `backend/` & `frontend/`, serta melengkapi `docker-compose.yml` (`db` healthcheck, `backend` `depends_on` `db` healthy & override `DATABASE_URL` ke `@db:5432`, `frontend` port `8081:80`, tanpa key `version:`). Memperbarui `AGENTS.md` bagian 3 dan `ARCHITECTURE.md`. Terverifikasi `docker compose down -v && docker compose up --build -d` berjalan penuh, seluruh cek kualitas (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` 78 unit/route + 5 integration test, `npm run lint`, `npm run build`) lulus, serta alur aset/SPA fallback, `GET /api/studio`, `GET /api/availability`, `POST /api/bookings` (Midtrans QRIS), dan `/api/admin/*` terverifikasi lewat `http://localhost:8081` (klik UI langsung di browser belum dijalankan otomatis karena Chrome remote debugging tidak aktif).
+- `2026-12-02` — `T7-03` selesai (siap di-push ke GitHub). Menambahkan `.github/workflows/ci.yml` dengan trigger `push` & `pull_request` ke `main` menggunakan `actions/checkout@v7`, `dtolnay/rust-toolchain@stable` (`rustfmt`, `clippy`), `Swatinem/rust-cache@v2` (`workspaces: backend`), `actions/setup-node@v7` (`lts/*`, cache `npm` dengan `frontend/package-lock.json`), serta service `postgres:17` (healthcheck `pg_isready -h 127.0.0.1 -U studio -d studio_booking`). Job `backend` menjalankan `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` (`SQLX_OFFLINE=true`), dan `cargo test` (`SQLX_OFFLINE=true` + `DATABASE_URL` ke service Postgres agar 27 test `#[sqlx::test]` dan unit/mock test berjalan tanpa layanan eksternal asli); job `frontend` menjalankan `npm ci`, `npm run lint`, dan `npm run build`. Validasi YAML dan seluruh cek kualitas lokal lulus; eksekusi hijau di GitHub Actions menunggu push ke `origin/main`.
